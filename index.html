@@ -1036,7 +1036,7 @@ function showRule(name){
   const apply=()=>{ const q=$("#ruleq"); if(!q||!FWDATA) return false; q.value=name; const en=$("#ruleen"); if(en) en.checked=false; renderRules(); return true; };
   let tries=0; const iv=setInterval(()=>{ tries++; if(apply()||tries>40) clearInterval(iv); },400);   // kurallar yüklenene kadar (en çok ~16 sn) bekle
 }
-const GZ_ACT={scope:"sınırlandı",disable:"devre dışı bırakıldı",enable:"etkinleştirildi"};
+const GZ_ACT={scope:"sınırlandı",disable:"devre dışı bırakıldı",enable:"etkinleştirildi",block:"oluşturuldu"};
 function reachCell(p){
   const rules=p.fw_rules||[]; let sub="";
   if(p.reach==="blocked") sub = rules.length ? rules.slice(0,2).map(ruleLink).join("") : '<span class="sub">varsayılan: gelen bağlantı reddedilir</span>';
@@ -1357,7 +1357,10 @@ async function loadFw(force){
     <span style="flex:1"></span>${ADMIN?`<button class="sm ${logOn?"":"primary"}" id="fwlogbtn">${logOn?"Loglamayı kapat":"Loglamayı aç"}</button>`:'<span class="muted">Değiştirmek için yönetici gerekli</span>'}</div>`;
   if($("#fwlogbtn")) $("#fwlogbtn").onclick=async()=>{ const r=await post("/api/fw/logging",{enable:!logOn}); r.ok?(toast("Güncellendi"),loadFw(true)):toast(r.error,1); };
   const sd=(FWDATA.rules||[]).filter(r=>r.sysdash);
-  $("#sdrules").innerHTML = sd.length ? sd.map(r=>`<div class="li"><div class="n">${esc(r.name)}</div><button class="sm" data-rm="${esc(r.name)}">Sil</button></div>`).join("") : '<div class="muted">Henüz SysDash ile oluşturulmuş kural yok.</div>';
+  const sdDet = r => [r.dir==="in"?"Gelen":"Giden", r.action==="allow"?"izin":"engel", `${r.proto}${r.lport&&r.lport!=="*"?" "+r.lport:""}`,
+    r.raddr&&r.raddr!=="*"?"uzak: "+addrLabel(r.raddr):"tüm uzak adresler", r.app?"program: "+r.app.split("\\").pop():"tüm programlar",
+    r.enabled?"":"devre dışı", r.gz?`${GZ_ACT[r.gz.action]||r.gz.action} · ${dt(r.gz.t)}`:""].filter(Boolean).join(" · ");
+  $("#sdrules").innerHTML = sd.length ? sd.map(r=>`<div class="li"><div style="white-space:normal"><div class="n"><a href="javascript:void(0)" data-rule="${esc(r.name)}" title="Tüm kurallar tablosunda göster">${esc(r.name)}</a></div><div class="muted" style="font-size:12px;margin-top:2px">${esc(sdDet(r))}</div></div><button class="sm" data-rm="${esc(r.name)}">Sil</button></div>`).join("") : '<div class="muted">Henüz SysDash ile oluşturulmuş kural yok.</div>';
   renderRules();
   loadFwHealth(force); loadFwBackups();
 }
@@ -1411,7 +1414,8 @@ $("#fwbackups").addEventListener("click",async e=>{
   else if(dl){ if(!await uiConfirm(`${dl.dataset.bkdel} yedeği silinsin mi?`,{danger:true,ok:"Sil"})) return;
     const r=await post("/api/fwbackup/delete",{name:dl.dataset.bkdel}); r.ok?(toast("Silindi"),loadFwBackups()):toast(r.error,1); }
 });
-$("#sdrules").addEventListener("click",async e=>{const b=e.target.closest("[data-rm]"); if(!b) return; const r=await post("/api/fw/remove",{name:b.dataset.rm}); r.ok?(toast("Kural silindi"),loadFw(true)):toast(r.error,1);});
+$("#sdrules").addEventListener("click",async e=>{const rl=e.target.closest("[data-rule]"); if(rl){ e.preventDefault(); $("#ruleq").value=rl.dataset.rule; $("#ruleen").checked=false; renderRules(); $("#ruletable").scrollIntoView({behavior:"smooth",block:"start"}); return; }
+  const b=e.target.closest("[data-rm]"); if(!b) return; const r=await post("/api/fw/remove",{name:b.dataset.rm}); r.ok?(toast("Kural silindi"),loadFw(true)):toast(r.error,1);});
 $("#blkkind").oninput=()=>$("#blkval").placeholder={ip:"ör. 203.0.113.5 veya 10.0.0.0/8",program:"C:\\yol\\program.exe",port:"ör. 445"}[$("#blkkind").value];
 $("#blkgo").onclick=async()=>{ const kind=$("#blkkind").value, value=$("#blkval").value.trim(); if(!value) return;
   const r=await post("/api/block",{kind,value,dir:$("#blkdir").value,proto:"TCP"}); r.ok?(toast("Kural eklendi"),$("#blkval").value="",loadFw(true)):toast(r.error,1); };
@@ -1419,7 +1423,7 @@ function renderRules(){
   if(!FWDATA) return;
   const q=$("#ruleq").value.toLowerCase(), d=$("#ruledir").value, a=$("#ruleact").value, en=$("#ruleen").checked, op=$("#ruleopen").checked;
   const all=FWDATA.rules||[];
-  const rows = all.filter(r=>(!q||[r.name,r.app,r.svc,r.lport,r.rport,r.group].join(" ").toLowerCase().includes(q)) && (!d||r.dir===d) && (!a||r.action===a) && (!en||r.enabled)
+  const rows = all.filter(r=>(!q||[r.name,r.app,r.svc,r.lport,r.rport,r.laddr,r.raddr,r.group].join(" ").toLowerCase().includes(q)) && (!d||r.dir===d) && (!a||r.action===a) && (!en||r.enabled)
     && (!op||(r.dir==="in"&&r.action==="allow"&&r.raddr==="*"&&r.enabled)));
   const n = table($("#ruletable"),"rules",[
     {k:"enabled",l:"Etkin",f:r=>r.enabled?'<span class="ok">●</span>':'<span class="dim">○</span>'},
@@ -1429,6 +1433,7 @@ function renderRules(){
     {k:"proto",l:"Prot."},
     {k:"lport",l:"Yerel port",cls:"mono"},
     {k:"rport",l:"Uzak port",cls:"mono"},
+    {k:"laddr",l:"Yerel adres",cls:"mono",f:r=>esc(r.laddr==="*"?"Tümü":addrLabel(r.laddr)),t:r=>r.laddr},
     {k:"raddr",l:"Uzak adres",cls:"mono",t:r=>r.raddr},
     {k:"app",l:"Program / servis",f:r=>`<span class="mono muted">${esc(r.app||r.svc||"Tümü")}</span>`,t:r=>r.app||r.svc},
     {k:"profiles",l:"Profil"},

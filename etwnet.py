@@ -118,6 +118,7 @@ def _ustr(d, off):
 
 
 _PUB = {}
+_CGNAT = ipaddress.ip_network("100.64.0.0/10")
 
 
 def is_public(ip):
@@ -128,7 +129,8 @@ def is_public(ip):
             if getattr(a, "ipv4_mapped", None):
                 a = a.ipv4_mapped
             v = not (a.is_private or a.is_loopback or a.is_link_local or a.is_multicast
-                     or a.is_unspecified or a.is_reserved)
+                     or a.is_unspecified or a.is_reserved
+                     or (a.version == 4 and a in _CGNAT))   # Tailscale / CGNAT: internet değil
         except ValueError:
             v = False
         if len(_PUB) > 20000:
@@ -516,6 +518,12 @@ DNS_NX_THR = 25        # 60 sn icinde bir islemin basarisiz (NXDOMAIN) sorgu say
 DNS_DGA_THR = 5        # ... bunlardan rastgele gorunenlerin sayisi
 DNS_TXT_THR = 20       # 60 sn icinde TXT sorgusu sayisi (DNS tunelleme belirtisi)
 DNS_LONG_LABEL = 40    # bu uzunlukta bir etiket (alan adi parcasi) tunelleme belirtisi
+# Uzun, rastgele görünen alt alan adlarını olağan olarak kullanan bulut / CDN sağlayıcıları (Azure Front Door,
+# Google Cloud Run, AWS, Akamai...). Bunlar tünelleme uyarısı üretmez.
+CLOUD_SUFFIXES = (".azurefd.net", ".azure.net", ".azureedge.net", ".azurewebsites.net", ".cloudapp.net",
+                  ".trafficmanager.net", ".windows.net", ".microsoft.com", ".msedge.net", ".run.app", ".appspot.com",
+                  ".googleapis.com", ".googleusercontent.com", ".amazonaws.com", ".cloudfront.net", ".akamaiedge.net",
+                  ".akamaized.net", ".fastly.net", ".cloudflare.net", ".github.io")
 
 
 def _fmt(n):
@@ -656,7 +664,8 @@ class NetWatch(threading.Thread):
             low = pname.lower()
             name = r["name"].lower()
             labels = name.split(".")
-            if len(labels) >= 2 and max(len(x) for x in labels) >= DNS_LONG_LABEL and low not in BROWSERS:
+            if (len(labels) >= 2 and max(len(x) for x in labels) >= DNS_LONG_LABEL and low not in BROWSERS
+                    and not name.endswith(CLOUD_SUFFIXES)):
                 self.alert_cool(("dnslong", low), 1800, "warn",
                                 f"{pname} (PID {pid}) çok uzun bir alan adı sorguladı: {name[:80]}… "
                                 f"DNS tünelleme (veri sızdırma) belirtisi olabilir", pid=pid, name=pname)

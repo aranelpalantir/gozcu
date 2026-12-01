@@ -310,9 +310,14 @@ def ip_class(ip):
         return "multicast"
     if a.is_link_local:
         return "linklocal"
-    if a.is_private:
+    if a.is_private or (a.version == 4 and a in _CGNAT_NET):
+        # 100.64.0.0/10 (Tailscale / CGNAT) internete yönlendirilmez; Python is_private saymıyor ve kendi Tailscale
+        # cihazlarından gelen RDP vb. bağlantılar "internetten gelen" diye uyarı üretiyordu
         return "private"
     return "public"
+
+
+_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
 
 
 def path_flags(exe, name):
@@ -566,6 +571,21 @@ def nt_processes():
 # --------------------------------------------------------------------------
 # Canli izleme (monitor) - her INTERVAL saniyede bir ornek alir
 # --------------------------------------------------------------------------
+# Olası bellek sızıntısı: 30 sn'de bir örnek. Eski eşik (6-10 dk'da +150 MB ve %30) tarayıcı sekmesi açmak gibi
+# normal kullanımda da tetikleniyordu (15 günde 25 farklı programdan 35 uyarı).
+LEAK_SAMPLES = 60                 # ~30 dk pencere
+LEAK_MIN_SAMPLES = 40             # en az ~20 dk sürekli büyüme
+LEAK_MIN_GROWTH = 300 * 1024 * 1024
+LEAK_RATIO = 1.5
+# Belleği tasarım gereği büyüyen sanal makine / sistem işlemleri
+LEAK_IGNORE = {"vmmemwsl", "vmmem", "vmwp.exe", "virtualboxvm.exe", "vmware-vmx.exe", "memory compression",
+               "registry", "sqlservr.exe"}
+# Beacon (düzenli yeniden bağlanma) tespiti
+BEACON_SKIP = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "msedgewebview2.exe"}
+SCRIPT_HOSTS = {"python.exe", "pythonw.exe", "powershell.exe", "pwsh.exe", "node.exe", "wscript.exe", "cscript.exe",
+                "mshta.exe", "rundll32.exe", "regsvr32.exe", "cmd.exe", "java.exe", "javaw.exe", "bun.exe", "deno.exe"}
+
+
 class Monitor(threading.Thread):
     HIST = 180
 
@@ -608,9 +628,18 @@ class Monitor(threading.Thread):
 
     def track_beacon(self, r, now):
         """Aynı işlemin aynı internet adresine düzenli aralıklarla yeniden bağlanması (beacon) tespiti."""
+        low = r["name"].lower()
+        if low in BEACON_SKIP:
+            return
+        if low not in SCRIPT_HOSTS:
+            # İmzalı normal programların düzenli bağlantısı (tarayıcı/IDE/VPN/güncelleyici canlı tutma) uyarı üretmez.
+            # Betik çalıştırıcıları (python, powershell...) imzalı olsa da izlenir: zararlı betikler onların içinde çalışır.
+            s = sig_of(r.get("exe") or "")
+            if s and s.get("s") == "Valid":
+                return
         if len(self.beacon) > 3000:
             self.beacon.clear()
-        key = (r["name"].lower(), r["rip"])
+        key = (low, r["rip"])
         h = self.beacon.setdefault(key, deque(maxlen=24))
         h.append(now)
         if len(h) < 8:
@@ -703,17 +732,18 @@ class Monitor(threading.Thread):
             self.last_leak_sample = now
             live = set()
             for pid, pr in procs.items():
-                if pr["mem"] < 150 * 1024 * 1024:
+                if pr["mem"] < 150 * 1024 * 1024 or pr["name"].lower() in LEAK_IGNORE:
                     continue
                 key = (pid, round(pr["created"], 1))
                 live.add(key)
-                h = self.mem_hist.setdefault(key, deque(maxlen=20))
+                h = self.mem_hist.setdefault(key, deque(maxlen=LEAK_SAMPLES))
                 h.append(pr["mem"])
-                if len(h) >= 12:
+                if len(h) >= LEAK_MIN_SAMPLES:
                     seq = list(h)
                     first, last = seq[0], seq[-1]
                     rising = sum(1 for a, b in zip(seq, seq[1:]) if b >= a * 0.995)
-                    if last - first >= 150 * 1024 * 1024 and last >= first * 1.3 and rising >= len(seq) - 2:
+                    if (last - first >= LEAK_MIN_GROWTH and last >= first * LEAK_RATIO
+                            and rising >= (len(seq) - 1) * 0.9):
                         self.add_alert_cool(("leak", pr["name"].lower()), 3600, "warn",
                                             f'Olası bellek sızıntısı: {pr["name"]} (PID {pid}) son {len(seq) * 30 // 60} dk içinde '
                                             f'{fmt_bytes(first)} → {fmt_bytes(last)} büyüdü',
@@ -2726,6 +2756,7 @@ def post_block(b):
         if code != 0:
             return {"ok": False, "error": clean_ps_err(err) or "Kural eklenemedi"}
         MON.add_event("action", "warn", f"Güvenlik duvarı kuralı eklendi: {name}")
+        _fwchg_add(name, "in" if d == "Inbound" else "out", "block")   # kartta oluşturulma tarihi görünsün
     if kind == "program":
         minutes = max(0, min(7 * 24 * 60, int(b.get("minutes", 0) or 0)))
         if minutes:
@@ -3151,8 +3182,9 @@ def fw_health(rules, profs, netcut_on=False, listening=()):
     inallow = [r for r in act if r["dir"] == "in" and r["action"] == "allow"]
 
     # Mağaza/paketli uygulama kuralları program yolu yerine paket kimliğine bağlıdır (COM'dan okunamaz): yanlış alarm olmasın
+    # Yerel adresi sınırlı kural (ör. Tailscale-In: yalnızca Tailscale IP'sine gelen) geniş sayılmaz
     broad = [r for r in inallow if not r["app"] and not r["svc"] and r["lport"] in ("*", "")
-             and r["raddr"] in ("*", "") and r["proto"] in ("Tümü", "TCP", "UDP")
+             and r["raddr"] in ("*", "") and r.get("laddr", "*") in ("*", "") and r["proto"] in ("Tümü", "TCP", "UDP")
              and not r["name"].endswith("(Store uygulaması)") and r.get("group") != r["name"]]
     if broad:
         add("warn", f"Program/port kısıtı görünmeyen gelen izin kuralları ({len(broad)})",
@@ -3211,7 +3243,9 @@ def fw_health(rules, profs, netcut_on=False, listening=()):
             [f'{r["name"]} → {r["app"]}' for r in dead], [ref(r) for r in dead])
 
     def k6(r):
-        return (r["dir"], r["app"].lower(), r["svc"].lower(), r["proto"], r["lport"], r["rport"], r["raddr"])
+        # yerel adres de dahil: Tailscale-In gibi IPv4 / IPv6 yerel adresli iki kural yineleme ya da çakışma sayılmasın
+        return (r["dir"], r["app"].lower(), r["svc"].lower(), r["proto"], r["lport"], r["rport"], r["raddr"],
+                r.get("laddr", "*"))
     allow, block = {}, {}
     for r in act:
         if not (r["app"] or r["svc"] or r["lport"] not in ("*", "")):
@@ -3257,6 +3291,15 @@ def _rkey(r):
                                                "rport", "laddr", "raddr", "profiles", "enabled"))
 
 
+_FW_VER_RE = re.compile(r"\d+(?:\.\d+)*")
+
+
+def _fw_sig(r):
+    """Kuralın sürüm numaraları yok sayılmış kimliği (eklenen/silinen eşleştirmesi için)."""
+    return (r.get("name", ""), r.get("dir", ""), r.get("action", ""), r.get("proto", ""), str(r.get("lport", "")),
+            str(r.get("enabled", "")), _FW_VER_RE.sub("#", str(r.get("app", "")).lower()), str(r.get("svc", "")).lower())
+
+
 def fw_diff(prev, rules, profs, closed=False):
     """prev: {"profiles": {ad: [enabled,in,out]}, "rules": {anahtar: {ad, dir, action, ...}}}.
     -> (uyarilar[(anahtar, seviye, mesaj)], olaylar[(seviye, mesaj)])"""
@@ -3288,6 +3331,27 @@ def fw_diff(prev, rules, profs, closed=False):
     removed = [k for k in old if k not in cur]
     old_names = {(v["name"], v["dir"]) for v in old.values()}
     cur_names = {(v["name"], v["dir"]) for v in cur.values()}
+    # Yalnızca programın sürümlü yolu değişen kural (ör. WindowsApps\OpenAI.Codex_26.11... güncellemesi) yeni/silinmiş
+    # sayılmaz: eklenen ve silinen kuralı, sürüm numaraları yok sayıldığında aynıysa eşleştir.
+    gone = Counter(_fw_sig(old[k]) for k in removed)
+    upd_added, upd_removed = set(), set()
+    for k in added:
+        s = _fw_sig(cur[k])
+        if gone[s] > 0:
+            gone[s] -= 1
+            upd_added.add(k)
+    left = Counter(_fw_sig(cur[k]) for k in upd_added)
+    for k in removed:
+        s = _fw_sig(old[k])
+        if left[s] > 0:
+            left[s] -= 1
+            upd_removed.add(k)
+    if upd_added:
+        names = sorted({cur[k]["name"] for k in upd_added})
+        events.append(("info", f"{pre}Güvenlik duvarı kuralı program sürümüyle güncellendi: " + ", ".join(names[:5])
+                       + (f" (+{len(names) - 5})" if len(names) > 5 else "")))
+    added = [k for k in added if k not in upd_added]
+    removed = [k for k in removed if k not in upd_removed]
     shown = 0
     for k in added:
         r = cur[k]
@@ -3295,6 +3359,7 @@ def fw_diff(prev, rules, profs, closed=False):
             continue
         changed = (r["name"], r["dir"]) in old_names
         broad = (not r["app"] and not r["svc"] and r["lport"] in ("*", "") and r["raddr"] in ("*", "")
+                 and r.get("laddr", "*") in ("*", "")
                  and not r["name"].endswith("(Store uygulaması)") and r.get("group") != r["name"])
         sus = bool(r["app"]) and any(d in os.path.expandvars(r["app"]).lower() for d in SUSPICIOUS_DIRS)
         lvl = "high" if (broad or sus) else "warn"
@@ -3654,6 +3719,10 @@ def _lan_watch():
                 mac = (n.get("mac") or "").upper()
                 ip = n.get("ip") or ""
                 if not mac or ip.startswith(("224.", "239.")) or ip.endswith(".255"):
+                    continue
+                # Hyper-V / WSL / Docker sanal ağı: 00-15-5D Microsoft Hyper-V MAC öneki, vEthernet sanal anahtar.
+                # Her WSL/kapsayıcı başlangıcında "yeni cihaz" uyarısı üretiyordu; gerçek cihaz değil.
+                if mac.upper().startswith("00-15-5D") or str(n.get("nic") or "").lower().startswith("vethernet"):
                     continue
                 cur[mac] = ip
             if known is None:

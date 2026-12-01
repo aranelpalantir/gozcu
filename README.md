@@ -43,7 +43,7 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
 | Ağ Bağlantıları | Tüm TCP/UDP bağlantıları: yön (gelen/giden/dinleyen), uzak IP + ters DNS adı, adres türü (internet/yerel ağ), işaretler, tek tıkla IP engelleme |
 | Açık Portlar | Dinleyen portlar; riskli port veritabanı (SMB, RDP, RPC, NetBIOS, Telnet, VNC, WinRM, arka kapı portları…), dış ağa açık mı, güvenlik duvarı izin veriyor mu → risk seviyesi |
 | Canlı Akış | Panel açıkken: başlayan/biten işlemler, yeni gelen/giden bağlantılar, açılan/kapanan portlar, uyarılar. Güvenlik duvarı logu (izin verilen/engellenen paketler) |
-| Güvenlik Duvarı | Profil durumları, aktif ağ, loglamayı aç/kapat, tüm kurallar (filtreli), hızlı engelleme (IP / program / port), SysDash kurallarını silme |
+| Güvenlik Duvarı | Profil durumları, aktif ağ, loglamayı aç/kapat, tüm kurallar (filtreli; yerel ve uzak adres sütunlarıyla), hızlı engelleme (IP / program / port), Gözcü kuralları (yön, eylem, port, adres, oluşturulma tarihi; ada tıklayınca tabloda açılır, silme) |
 | Ağ | Ağ arayüzleri ve trafikleri, en çok bağlanılan internet adresleri, yerel ağdaki cihazlar (ARP), DNS sunucuları |
 | Başlangıç & Servisler | Registry Run anahtarları, başlangıç klasörleri, Winlogon değişiklikleri, Microsoft dışı zamanlanmış görevler, servisler |
 | Disk & Büyük Dosyalar | Disk doluluğu; seçilen klasörde en büyük dosyalar, klasör ve dosya türü bazında boyut dağılımı |
@@ -68,22 +68,25 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
 - **Risk skoru (0-100)** her işlem için: taklit/şüpheli klasör, imza durumu, şüpheli porta bağlantı, dışa açık port, şüpheli komut satırı gibi işaretlerin ağırlıklı toplamı. İşlemler sekmesinde “Risk” sütunu; sütunun üzerine gelince gerekçeler görünür. İşlem ayrıntısında gerekçeler ve **“Bu ne?”** açıklaması (≈80 tanınan işlem için Türkçe açıklama) yer alır.
 - **Komut satırı analizi**: kodlanmış PowerShell, indir-ve-çalıştır, certutil/mshta/regsvr32 kötüye kullanımı, yedek/olay günlüğü silme, Office → cmd/PowerShell zinciri gibi kalıplar uyarı üretir.
 - **Beacon tespiti**: bir program aynı internet adresine düzenli aralıklarla (≥8 kez, ±%15) yeniden bağlanıyorsa uyarı verilir (komuta-kontrol davranışına benzer; senkronizasyon da olabilir).
+  Tarayıcılar ve geçerli imzalı programlar (canlı tutma bağlantıları) atlanır; betik çalıştırıcıları (python, powershell, node, wscript…) imzalı olsa da izlenir.
 - **Akıllı içgörüler + uygulama grupları** (Genel Bakış): sorunları düz Türkçe cümlelerle özetler; aynı programın tüm işlemlerini (ör. Chrome × 11) toplayıp gösterir.
 - **Temizlik önerileri** (Disk sekmesi): geçici dosyalar, tarayıcı/npm/pip önbellekleri, çökme dökümleri, Windows Update indirmeleri. Yalnızca sabit, bilinen klasörler; “Temizle” 1 günden eski dosyaları siler.
 
 ## Otomatik uyarılar
 
 - CPU 30 sn boyunca %90 üzerinde / bellek %92 üzerinde (en çok kullanan işlemle birlikte)
-- Olası bellek sızıntısı (bir işlemin belleği ~6 dk içinde sürekli ve belirgin büyüyor)
+- Olası bellek sızıntısı (bir işlemin belleği en az ~20 dk boyunca sürekli büyüyor, +300 MB ve %50; sanal makine / bellek sıkıştırma işlemleri hariç)
 - Disk %95 üzerinde dolu
 - Isı ve güç: sıcaklık 2 dk 88°C / 1 dk 95°C üzerinde (bilgisayar bildiriyorsa), performans sınırı 2 dk boyunca olağan değerinin altına iniyor (gerçek kısılma), yüksek yükte (%70+) performans 2 dk %70'in altında, Windows pasif soğutma uyguluyor.
   Yükten bağımsız **sabit** düşük sınır (üreticinin güç profili / BIOS ayarı) uyarı üretmez; kartta açıklanır.
 - Beklenmeyen kapanma (Kernel-Power 41): bir sonraki açılışta, kapanmadan önceki son ölçümle birlikte (yüksek öncelik)
-- Yerel ağda yeni cihaz göründü (rastgele MAC kullanıyorsa belirtilir; ilk 3 dk referans toplanır)
+- Yerel ağda yeni cihaz göründü (rastgele MAC kullanıyorsa belirtilir; ilk 3 dk referans toplanır; Hyper-V/WSL/Docker sanal ağı — `00-15-5D` MAC, vEthernet — sayılmaz)
 
 - Dış ağa açık yeni bir portun dinlenmeye başlaması
 - Bilinen şüpheli uzak portlara bağlantı (4444 Metasploit, 6667 IRC, Tor, 31337…)
-- İnternetten gelen bağlantılar
+- İnternetten gelen bağlantılar (Tailscale / CGNAT `100.64.0.0/10` adresleri internet değil, yerel ağ sayılır)
+- Gelen izin kuralı eklendi/değişti (yalnızca programın sürümlü yolu değişen kural — ör. WindowsApps güncellemesi — uyarı değil bilgi olayıdır)
+- Çok uzun alan adı sorgusu (DNS tünelleme belirtisi; Azure Front Door, Cloud Run, AWS, Akamai gibi bulut adresleri hariç)
 - Temp / Downloads / Public gibi klasörlerden çalışıp internete bağlanan programlar
 - İmzasız veya imzası bozuk programların internete bağlanması
 - İlk kez internete çıkan program (ad + imzalayan; imzasızsa ad + yol). İmzası henüz doğrulanamamış programlar için karar verilmez (kontrol birkaç kez yeniden denenir);

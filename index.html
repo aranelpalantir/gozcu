@@ -793,7 +793,13 @@ function renderThermal(th){
   const chips=[];
   if(th.temp_supported && c.tc!=null) chips.push(chip(c.tc>=T.temp_high?"bad":c.tc>=T.temp_warn?"warn":"ok",`Sıcaklık ${c.tc.toFixed(0)}°C`,"ACPI ısı bölgesi (anakartın bildirdiği en yüksek değer)"));
   else chips.push(chip("","Sıcaklık: bu bilgisayar bildirmiyor","ACPI ısı bölgesi geçerli bir değer döndürmüyor (çoğu laptopta böyledir). Kısılma ve ani kapanma takibi yine çalışır."));
-  if(c.lim!=null) chips.push(chip(c.lim<T.limit_warn?"warn":"ok",`Performans sınırı %${c.lim}`,"Donanım yazılımının işlemciye koyduğu üst sınır. 100'ün altı: ısı ya da güç nedeniyle kısılıyor."));
+  const L=th.limit||{};
+  if(c.lim!=null){
+    if(L.dyn_now) chips.push(chip("bad",`Kısılıyor: sınır %${c.lim} (olağan %${L.base})`,"Sınır olağan değerinin altına indi: ısı ya da güç kısılması"));
+    else if(L.static && L.low) chips.push(chip("",`Sabit sınır %${c.lim}`,"Donanım yazılımının garanti ettiği sürekli performans (taban frekansın yüzdesi). Yükten bağımsız sabit: güç profili / BIOS ayarı. İşlemci fırsat buldukça bunun üstüne çıkar (turbo)."));
+    else chips.push(chip(c.lim<T.limit_warn?"warn":"ok",`Performans sınırı %${c.lim}`,"Donanım yazılımının garanti ettiği sürekli performans (taban frekansın yüzdesi). 100'ün altı: güç profili, ısı ya da güç nedeniyle düşürülmüş."));
+  }
+  if(L.slow_now) chips.push(chip("bad",`Yük altında yavaşlama`,`CPU yükü %${T.slow_cpu} üstündeyken performans %${T.slow_pf} altında: genelde aşırı ısınma`));
   if(c.pf!=null) chips.push(chip("info",`Gerçek performans %${c.pf}`,"Taban frekansa göre işlemcinin o anki gerçek hızı (100 üstü = turbo)"));
   if(c.mhz) chips.push(chip("",`${(c.mhz/1000).toFixed(2)} GHz`,"İşlemci frekansı"));
   if(c.pas!=null && c.pas<100) chips.push(chip("bad",`Pasif soğutma %${c.pas}`,"Windows ısı bölgesi işlemciyi aşırı ısınma nedeniyle sınırlıyor"));
@@ -807,9 +813,18 @@ function renderThermal(th){
   const thMax = Math.ceil(Math.max(100,...series.flatMap(s=>s.d))*1.1/10)*10;
   line($("#ch-th"),series,{axis:true,max:thMax,fmt:v=>v.toFixed(0),n:Math.max(h.t.length,2)});
   $("#thlegend").innerHTML=series.map(s=>`<span><i style="background:${s.c}"></i>${s.l}</span>`).join("");
-  $("#thnote").innerHTML = th.limited_pct!=null && th.limited_pct>0
-    ? `<span class="warn">Son ${span} içinde zamanın %${th.limited_pct}'inde işlemci %${T.limit_warn}'ın altına sınırlandı.</span> Sürekli sınır genelde tozlu fan, kurumuş termal macun ya da yetersiz adaptörden olur.`
-    : (h.t.length ? "Son ölçümlerde kısılma yok." : "Ölçüm toplanıyor…");
+  const notes=[];
+  if(L.base==null) notes.push(h.t.length ? "Olağan sınırı belirlemek için ölçüm toplanıyor (~5 dk)…" : "Ölçüm toplanıyor…");
+  else {
+    if(L.dyn_pct>0) notes.push(`<span class="bad">Son ${span} içinde zamanın %${L.dyn_pct}'inde işlemci olağan sınırının (%${L.base}) altına kısıldı.</span> Bu ısı ya da güç kısılmasıdır; sık oluyorsa fan/termal macun ve adaptör kontrol edilmeli.`);
+    if(L.slow_pct>0) notes.push(`<span class="bad">Zamanın %${L.slow_pct}'inde yüksek yükte (%${T.slow_cpu}+) performans %${T.slow_pf}'in altına düştü</span>; genelde aşırı ısınmanın işaretidir.`);
+    if(!L.dyn_pct && !L.slow_pct){
+      if(L.static && L.low) notes.push(`Sınır yükten bağımsız olarak sabit %${L.base}${L.load_range>=30?` (yük %${Math.round(L.load_range)} oynarken bile değişmedi)`:""}: bu ısınma değil, büyük ihtimalle üreticinin güç profili ya da BIOS ayarıdır (ör. üreticinin kontrol yazılımındaki güç modu, adaptör algısı). İşlemci yine de turbo yapabiliyor${L.max_pf!=null?` (en yüksek %${L.max_pf})`:""}. <span class="ok">Gerçek kısılma yok</span>; olursa burada ayrıca belirtilir.`);
+      else if(L.low) notes.push(`Olağan sınır %${L.base} ve zaman zaman oynuyor (±${L.spread}). <span class="ok">Olağan değerin altına kısılma yok.</span>`);
+      else notes.push('<span class="ok">Kısılma yok.</span>');
+    }
+  }
+  $("#thnote").innerHTML = notes.join(" ");
   const cr=th.crashes||[];
   $("#thcrash").innerHTML = th.crash_err ? `<div class="empty">Olay günlüğü okunamadı: ${esc(th.crash_err)}</div>`
     : !cr.length ? '<div class="empty">Son 14 günde beklenmeyen kapanma yok.</div>'

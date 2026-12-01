@@ -253,7 +253,9 @@ def own_powershell(name, cmd, ppid):
         return False
     try:
         par = psutil.Process(ppid)
-        return "sysdash.py" in " ".join(par.cmdline()).lower() or (FROZEN and par.name().lower() == "gozcu.exe")
+        if par.name().lower() == "gozcu.exe":     # kurulu exe (yönetici olabilir; komut satırı okunamaz)
+            return True
+        return "sysdash.py" in " ".join(par.cmdline()).lower()
     except Exception:
         return False
 

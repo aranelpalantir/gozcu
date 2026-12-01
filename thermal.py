@@ -27,7 +27,30 @@ CRASH_DAYS = 14                  # listelenen ani kapanmalar
 CRASH_CHECK_SECS = 30 * 60
 
 TEMP_WARN, TEMP_HIGH = 88.0, 95.0
-LIMIT_WARN = 90                  # % Performance Limit bunun altındaysa kısılma var sayılır
+LIMIT_WARN = 90                  # olağan % Performance Limit bunun altındaysa "düşük sınır" sayılır
+STATIC_SPREAD = 2                # sınırın oynama payı bundan küçükse sabit (güç profili/BIOS) sayılır
+DYN_DROP = 5                     # sınır olağan değerinin bu kadar altına inerse gerçek kısılma
+SLOW_CPU, SLOW_PF = 70, 70       # yük >= %70 iken performans < %70 ise yük altında yavaşlama
+MIN_BASE_SAMPLES = 15            # olağan sınırı belirlemek için gereken ölçüm (~5 dk)
+
+
+def limit_profile(rows):
+    """Olağan sınır, sabit mi, oynama payı. Yeterli ölçüm yoksa base None.
+    Olağan sınır 90. yüzdeliktir (en sık değer değil): uzun süren bir kısılma olağan sayılıp gizlenmesin."""
+    lims = sorted(r["lim"] for r in rows if r.get("lim") is not None)
+    if len(lims) < MIN_BASE_SAMPLES:
+        return None, False, None
+    base = lims[min(len(lims) - 1, int(len(lims) * 0.9))]
+    spread = max(lims) - min(lims)
+    return base, spread <= STATIC_SPREAD, spread
+
+
+def classify(r, base):
+    """(gerçek kısılma, yük altında yavaşlama) - tek ölçüm için."""
+    lim, pf, cpu = r.get("lim"), r.get("pf"), r.get("cpu") or 0
+    dyn = base is not None and lim is not None and lim <= base - DYN_DROP
+    slow = pf is not None and cpu >= SLOW_CPU and pf < SLOW_PF
+    return dyn, slow
 
 # ---------------------------------------------------------------------------
 # PDH (Performance Data Helper) - ctypes
@@ -254,11 +277,21 @@ class ThermalWatch(threading.Thread):
                 self.alert_cool(("thermal", "temp_warn"), 1800, "warn",
                                 f"Sıcaklık yüksek: {tc:.0f}°C (2 dakikadır {TEMP_WARN:.0f}°C üzerinde).{top}",
                                 name=r.get("top") or "")
-        lim = r.get("lim")
-        if lim is not None and sustained("limit", lim < LIMIT_WARN, 300):
-            self.alert_cool(("thermal", "limit"), 6 * 3600, "warn",
-                            f"İşlemci 5 dakikadır donanım yazılımı tarafından %{lim} performansa sınırlanıyor. "
-                            f"Genelde ısı ya da güç sınırından olur (tozlu fan, kurumuş termal macun, zayıf adaptör).")
+        # Sabit (yükten bağımsız) düşük sınır güç profili/BIOS ayarıdır: uyarı yok, kartta açıklanır.
+        # Uyarı yalnızca sınır olağan değerinin altına inerse ya da yük altında performans düşerse.
+        with self.lock:
+            rows = list(self.hist)
+        base, _static, _ = limit_profile(rows)
+        dyn, slow = classify(r, base)
+        if sustained("dyn", dyn, 120):
+            self.alert_cool(("thermal", "throttle"), 3600, "warn",
+                            f'İşlemci kısılıyor: performans sınırı olağan %{base} seviyesinden %{r["lim"]}\'e düştü '
+                            f'(2 dakikadır). Bu ısı ya da güç kısılmasıdır; sürekli oluyorsa fan/termal macun ve '
+                            f'adaptör kontrol edilmeli.{top}', name=r.get("top") or "")
+        if sustained("slow", slow, 120):
+            self.alert_cool(("thermal", "slow"), 3600, "warn",
+                            f'Yük altında yavaşlama: CPU %{r["cpu"]} yükteyken işlemci yalnızca %{r["pf"]} performansla '
+                            f'çalışıyor (2 dakikadır). Genelde aşırı ısınmanın işaretidir.{top}', name=r.get("top") or "")
         pas = r.get("pas")
         if pas is not None and sustained("passive", pas < 100, 120):
             self.alert_cool(("thermal", "passive"), 3600, "warn",
@@ -349,17 +382,26 @@ class ThermalWatch(threading.Thread):
             cur = self.cur
         step = max(1, len(hist) // points)
         hs = hist[::step]
-        day = [r for r in hist if r.get("lim") is not None]
-        limited = sum(1 for r in day if r["lim"] < LIMIT_WARN)
+        base, static, spread = limit_profile(hist)
+        flags = [classify(r, base) for r in hist]
+        n = len(hist)
+        cpus = [r.get("cpu") or 0 for r in hist]
+        pfs = [r["pf"] for r in hist if r.get("pf") is not None]
         return {
             "status": self.status, "interval": SAMPLE_SECS,
             "temp_supported": self.temp_seen, "cur": cur,
             "hist": {"t": [r["t"] for r in hs], "tc": [r.get("tc") for r in hs], "pf": [r.get("pf") for r in hs],
                      "lim": [r.get("lim") for r in hs], "cpu": [r.get("cpu") for r in hs]},
-            "limited_pct": round(limited * 100 / len(day)) if day else None,
+            # olağan sınır ve davranışı: sabit = yükten bağımsız (güç profili/BIOS), değilse dalgalanıyor
+            "limit": {"base": base, "static": static, "spread": spread, "low": base is not None and base < LIMIT_WARN,
+                      "dyn_pct": round(sum(1 for d, _ in flags if d) * 100 / n) if n else 0,
+                      "slow_pct": round(sum(1 for _, s in flags if s) * 100 / n) if n else 0,
+                      "dyn_now": bool(flags and flags[-1][0]), "slow_now": bool(flags and flags[-1][1]),
+                      "load_range": (max(cpus) - min(cpus)) if cpus else 0, "max_pf": max(pfs) if pfs else None},
             "hours": round(len(hist) * SAMPLE_SECS / 3600, 1),
             "crashes": self.crashes[:10], "crash_err": self.crash_err,
-            "thresholds": {"temp_warn": TEMP_WARN, "temp_high": TEMP_HIGH, "limit_warn": LIMIT_WARN},
+            "thresholds": {"temp_warn": TEMP_WARN, "temp_high": TEMP_HIGH, "limit_warn": LIMIT_WARN,
+                           "dyn_drop": DYN_DROP, "slow_cpu": SLOW_CPU, "slow_pf": SLOW_PF},
         }
 
 

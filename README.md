@@ -58,7 +58,8 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
 - **Disk haritası** (treemap): tarama sonucunu alan olarak gösterir; kareye tıklayıp alt klasöre inebilir, “↑ Üst klasör” ile geri çıkabilirsiniz.
 - **Değişiklik tespiti** (Güvenlik Kontrolü): “Şimdiki durumu referans al” → sonradan eklenen/silinen/değişen başlangıç öğeleri, görevler, servisler, dinleyen portlar, ağ cihazları ve gelen izin kuralları listelenir (`baseline.json` olarak yerelde saklanır).
 - **CSV dışa aktarma**: tablo araç çubuklarındaki “⬇ CSV” (filtrelenmiş kayıtlar, Excel uyumlu).
-- **Isı ve güç** (Genel Bakış): 20 sn'de bir işlemcinin gerçek performansı, frekansı, donanım yazılımının koyduğu **performans sınırı** (kısılma), ACPI sıcaklığı (bilgisayar bildiriyorsa) ve pil durumu.
+- **Isı ve güç** (Genel Bakış): 20 sn'de bir işlemcinin gerçek performansı, frekansı, donanım yazılımının koyduğu **performans sınırı**, ACPI sıcaklığı (bilgisayar bildiriyorsa) ve pil durumu.
+  Sınırın olağan değeri son ölçümlerden çıkarılır; **sabit** düşük sınır (güç profili/BIOS) ile o değerin altına inen **gerçek kısılma** ve yük altında yavaşlama ayrı gösterilir.
   Ölçümler `thermal.jsonl` dosyasına her seferinde diske zorlanarak yazılır (7 gün), böylece **ani kapanmadan önceki son durum** görülebilir. *Ani kapanmalar* kartı olay günlüğündeki son 14 günün beklenmeyen kapanmalarını, kapanmadan önceki son ölçümle eşleştirerek listeler.
   Yönetici gerekmez (Windows performans sayaçları). Not: çoğu laptop gerçek işlemci sıcaklığını Windows'a bildirmez; bu durumda kart bunu açıkça yazar, kısılma ve ani kapanma takibi yine çalışır.
 
@@ -75,7 +76,8 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
 - CPU 30 sn boyunca %90 üzerinde / bellek %92 üzerinde (en çok kullanan işlemle birlikte)
 - Olası bellek sızıntısı (bir işlemin belleği ~6 dk içinde sürekli ve belirgin büyüyor)
 - Disk %95 üzerinde dolu
-- Isı ve güç: sıcaklık 2 dk 88°C / 1 dk 95°C üzerinde (bilgisayar bildiriyorsa), işlemci 5 dk boyunca donanım yazılımınca %90'ın altına kısılıyor, Windows pasif soğutma uyguluyor
+- Isı ve güç: sıcaklık 2 dk 88°C / 1 dk 95°C üzerinde (bilgisayar bildiriyorsa), performans sınırı 2 dk boyunca olağan değerinin altına iniyor (gerçek kısılma), yüksek yükte (%70+) performans 2 dk %70'in altında, Windows pasif soğutma uyguluyor.
+  Yükten bağımsız **sabit** düşük sınır (üreticinin güç profili / BIOS ayarı) uyarı üretmez; kartta açıklanır.
 - Beklenmeyen kapanma (Kernel-Power 41): bir sonraki açılışta, kapanmadan önceki son ölçümle birlikte (yüksek öncelik)
 - Yerel ağda yeni cihaz göründü (rastgele MAC kullanıyorsa belirtilir; ilk 3 dk referans toplanır)
 

@@ -1129,6 +1129,27 @@ except Exception:  # noqa
     GEO = None
 
 
+def _top_cpu_name():
+    procs = MON.snapshot.get("procs") or {}
+    if not procs:
+        return ""
+    return max(procs.values(), key=lambda p: p["cpu"])["name"]
+
+
+def _battery():
+    b = psutil.sensors_battery()
+    return (b.percent, b.power_plugged) if b else None
+
+
+try:
+    from thermal import ThermalWatch
+    THERMAL = ThermalWatch(APP_DIR, lambda: MON.snapshot.get("cpu", 0), _top_cpu_name, _battery,
+                           MON.add_alert_cool, run_ps)
+except Exception:  # noqa
+    traceback.print_exc()
+    THERMAL = None
+
+
 def geo_fields(row, ip):
     """Satira ulke kodu / kurulus / ASN alanlarini ekler (yalnizca genel IP'ler)."""
     g = GEO.lookup(ip) if GEO and ip else None
@@ -1842,6 +1863,7 @@ def api_overview(q):
         "down": s.get("down", 0), "up": s.get("up", 0), "dread": s.get("dread", 0), "dwrite": s.get("dwrite", 0),
         "net_total": s.get("net_total", {}),
         "hist": hist, "disks": disks, "battery": bat,
+        "thermal": THERMAL.summary() if THERMAL is not None else None,
         "counts": counts, "risky_procs": sum(1 for r in riskmap.values() if r[0] >= 50),
         "top_cpu": sorted(procs, key=lambda p: p["cpu"], reverse=True)[:8],
         "top_mem": sorted(procs, key=lambda p: p["mem"], reverse=True)[:8],
@@ -3630,6 +3652,7 @@ GET_ROUTES = {
     "/api/network": api_network, "/api/security": api_security, "/api/scan": api_scan_status,
     "/api/drives": api_drives, "/api/token": lambda q: {"token": TOKEN}, "/api/ping": lambda q: {"app": "gozcu"}, "/api/suppress": api_suppress, "/api/trustports": api_trustports, "/api/alerts": api_alerts, "/api/alerthistory": api_alerthistory, "/api/autostart": api_autostart, "/api/baseline": api_baseline,
     "/api/cleanup": api_cleanup,
+    "/api/thermal": lambda q: THERMAL.summary(points=int((q.get("points") or ["720"])[0])) if THERMAL is not None else {"status": "yok"},
 }
 POST_ROUTES = {
     "/api/kill": post_kill, "/api/block": post_block, "/api/fw/remove": post_fw_remove, "/api/netcut": post_netcut, "/api/unblock": post_unblock_program, "/api/blockcountry": post_blockcountry, "/api/fwbackup": post_fwbackup, "/api/fwrestore": post_fwrestore, "/api/fwbackup/delete": post_fwbackup_delete, "/api/notify/save": post_notify_save, "/api/service/action": post_service_action, "/api/service/startup": post_service_startup, "/api/autostart": post_autostart, "/api/suppress/add": post_suppress_add, "/api/trustports/add": post_trustport_add, "/api/trustports/remove": post_trustport_remove, "/api/alerts/dismiss": post_alert_dismiss, "/api/suppress/remove": post_suppress_remove, "/api/quit": post_quit, "/api/notify/test": post_notify_test, "/api/fwrule/toggle": post_fwrule_toggle, "/api/fwrule/scope": post_fwrule_scope, "/api/unblockcountry": post_unblockcountry,
@@ -3787,6 +3810,8 @@ def main():
         threading.Thread(target=lambda: fw_backup("ilk"), daemon=True).start()
     threading.Thread(target=_lan_watch, daemon=True).start()
     MON.start()
+    if THERMAL is not None:
+        THERMAL.start()
     if NETTRACE is not None:
         try:
             NETTRACE.start()

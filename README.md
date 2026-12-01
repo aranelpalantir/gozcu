@@ -58,6 +58,9 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
 - **Disk haritası** (treemap): tarama sonucunu alan olarak gösterir; kareye tıklayıp alt klasöre inebilir, “↑ Üst klasör” ile geri çıkabilirsiniz.
 - **Değişiklik tespiti** (Güvenlik Kontrolü): “Şimdiki durumu referans al” → sonradan eklenen/silinen/değişen başlangıç öğeleri, görevler, servisler, dinleyen portlar, ağ cihazları ve gelen izin kuralları listelenir (`baseline.json` olarak yerelde saklanır).
 - **CSV dışa aktarma**: tablo araç çubuklarındaki “⬇ CSV” (filtrelenmiş kayıtlar, Excel uyumlu).
+- **Isı ve güç** (Genel Bakış): 20 sn'de bir işlemcinin gerçek performansı, frekansı, donanım yazılımının koyduğu **performans sınırı** (kısılma), ACPI sıcaklığı (bilgisayar bildiriyorsa) ve pil durumu.
+  Ölçümler `thermal.jsonl` dosyasına her seferinde diske zorlanarak yazılır (7 gün), böylece **ani kapanmadan önceki son durum** görülebilir. *Ani kapanmalar* kartı olay günlüğündeki son 14 günün beklenmeyen kapanmalarını, kapanmadan önceki son ölçümle eşleştirerek listeler.
+  Yönetici gerekmez (Windows performans sayaçları). Not: çoğu laptop gerçek işlemci sıcaklığını Windows'a bildirmez; bu durumda kart bunu açıkça yazar, kısılma ve ani kapanma takibi yine çalışır.
 
 ## Akıllı analiz
 
@@ -72,6 +75,8 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
 - CPU 30 sn boyunca %90 üzerinde / bellek %92 üzerinde (en çok kullanan işlemle birlikte)
 - Olası bellek sızıntısı (bir işlemin belleği ~6 dk içinde sürekli ve belirgin büyüyor)
 - Disk %95 üzerinde dolu
+- Isı ve güç: sıcaklık 2 dk 88°C / 1 dk 95°C üzerinde (bilgisayar bildiriyorsa), işlemci 5 dk boyunca donanım yazılımınca %90'ın altına kısılıyor, Windows pasif soğutma uyguluyor
+- Beklenmeyen kapanma (Kernel-Power 41): bir sonraki açılışta, kapanmadan önceki son ölçümle birlikte (yüksek öncelik)
 - Yerel ağda yeni cihaz göründü (rastgele MAC kullanıyorsa belirtilir; ilk 3 dk referans toplanır)
 
 - Dış ağa açık yeni bir portun dinlenmeye başlaması
@@ -113,7 +118,7 @@ Panel normal kullanıcıyla da çalışır; sol alttaki **“Yönetici olarak ye
 
 ## Yerel veri dosyaları (depoya girmez)
 
-`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
+`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json`, `thermal.jsonl`, `thermal_state.json` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
 Hepsi yalnızca bu bilgisayarda durur. İndirdiğiniz IP veritabanları için `geodata/README.md`'ye bakın.
 
 ## Lisans

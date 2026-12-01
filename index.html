@@ -270,6 +270,14 @@ kbd{font:11px var(--mono);background:var(--panel2);border:1px solid var(--border
         <div class="card"><h3>Ağ trafiği <span class="r muted" id="nettot"></span></h3><canvas class="chart" id="ch-net"></canvas>
           <div class="legend"><span><i style="background:var(--ok)"></i>İndirme</span><span><i style="background:var(--warn)"></i>Yükleme</span></div></div>
       </div>
+      <div class="grid two" style="margin-top:14px" id="throw" hidden>
+        <div class="card"><h3>Isı ve güç <span class="r muted" id="thinfo"></span></h3>
+          <div id="thnow" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px"></div>
+          <canvas class="chart" id="ch-th"></canvas>
+          <div class="legend" id="thlegend"></div>
+          <div class="muted" id="thnote" style="font-size:12px;margin-top:6px"></div></div>
+        <div class="card"><h3>Ani kapanmalar <span class="r muted">son 14 gün · olay günlüğü</span></h3><div id="thcrash" class="list"></div></div>
+      </div>
       <div class="grid three" style="margin-top:14px">
         <div class="card"><h3>En çok CPU kullanan</h3><div class="list" id="topcpu"></div></div>
         <div class="card"><h3>En çok bellek kullanan</h3><div class="list" id="topmem"></div></div>
@@ -774,6 +782,42 @@ function renderOverview(o){
     ["Açılış",`${dt(o.boot)} (${dur(o.now-o.boot)} önce)`],["Takas (swap)",`${bytes(o.swap.used)} / ${bytes(o.swap.total)}`],
     ["Pil",o.battery?`%${o.battery.pct} ${o.battery.plugged?"(şarjda)":"(pilde)"}`:"–"],["Panel yetkisi",o.admin?"Yönetici":"Standart kullanıcı"]];
   $("#sysinfo").innerHTML = kv.map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
+  renderThermal(o.thermal);
+}
+
+/* ---------- ısı ve güç ---------- */
+function renderThermal(th){
+  const row=$("#throw"); if(!th||th.status!=="ok"){ row.hidden=true; return; } row.hidden=false;
+  const c=th.cur||{}, T=th.thresholds, h=th.hist;
+  const chip=(cls,txt,title)=>`<span class="tag ${cls}" title="${esc(title||"")}" style="font-size:12px;line-height:20px">${txt}</span>`;
+  const chips=[];
+  if(th.temp_supported && c.tc!=null) chips.push(chip(c.tc>=T.temp_high?"bad":c.tc>=T.temp_warn?"warn":"ok",`Sıcaklık ${c.tc.toFixed(0)}°C`,"ACPI ısı bölgesi (anakartın bildirdiği en yüksek değer)"));
+  else chips.push(chip("","Sıcaklık: bu bilgisayar bildirmiyor","ACPI ısı bölgesi geçerli bir değer döndürmüyor (çoğu laptopta böyledir). Kısılma ve ani kapanma takibi yine çalışır."));
+  if(c.lim!=null) chips.push(chip(c.lim<T.limit_warn?"warn":"ok",`Performans sınırı %${c.lim}`,"Donanım yazılımının işlemciye koyduğu üst sınır. 100'ün altı: ısı ya da güç nedeniyle kısılıyor."));
+  if(c.pf!=null) chips.push(chip("info",`Gerçek performans %${c.pf}`,"Taban frekansa göre işlemcinin o anki gerçek hızı (100 üstü = turbo)"));
+  if(c.mhz) chips.push(chip("",`${(c.mhz/1000).toFixed(2)} GHz`,"İşlemci frekansı"));
+  if(c.pas!=null && c.pas<100) chips.push(chip("bad",`Pasif soğutma %${c.pas}`,"Windows ısı bölgesi işlemciyi aşırı ısınma nedeniyle sınırlıyor"));
+  if(c.bat!=null) chips.push(chip("",`Pil %${c.bat} ${c.ac?"· prizde":"· pilde"}`));
+  $("#thnow").innerHTML=chips.join("");
+  const span = th.hours<1 ? `${Math.max(1,Math.round(th.hours*60))} dk` : `${th.hours} saat`;
+  $("#thinfo").textContent=`${th.interval} sn aralıkla · son ${span}`;
+  const z=a=>a.map(v=>v??0);
+  const series=[{d:z(h.pf),c:"#4cc2ff",l:"Gerçek performans %"},{d:z(h.lim),c:"#e3b341",l:"Performans sınırı %"},{d:z(h.cpu),c:"#b48cff",l:"CPU yükü %"}];
+  if(th.temp_supported) series.push({d:z(h.tc),c:"#f85149",l:"Sıcaklık °C"});
+  const thMax = Math.ceil(Math.max(100,...series.flatMap(s=>s.d))*1.1/10)*10;
+  line($("#ch-th"),series,{axis:true,max:thMax,fmt:v=>v.toFixed(0),n:Math.max(h.t.length,2)});
+  $("#thlegend").innerHTML=series.map(s=>`<span><i style="background:${s.c}"></i>${s.l}</span>`).join("");
+  $("#thnote").innerHTML = th.limited_pct!=null && th.limited_pct>0
+    ? `<span class="warn">Son ${span} içinde zamanın %${th.limited_pct}'inde işlemci %${T.limit_warn}'ın altına sınırlandı.</span> Sürekli sınır genelde tozlu fan, kurumuş termal macun ya da yetersiz adaptörden olur.`
+    : (h.t.length ? "Son ölçümlerde kısılma yok." : "Ölçüm toplanıyor…");
+  const cr=th.crashes||[];
+  $("#thcrash").innerHTML = th.crash_err ? `<div class="empty">Olay günlüğü okunamadı: ${esc(th.crash_err)}</div>`
+    : !cr.length ? '<div class="empty">Son 14 günde beklenmeyen kapanma yok.</div>'
+    : cr.map(x=>{ const L=x.last; const det = L
+        ? `Son ölçüm ${tm(L.t)}: CPU %${L.cpu??"–"}${L.lim!=null?` · sınır %${L.lim}`:""}${L.tc!=null?` · ${L.tc.toFixed(0)}°C`:""}${L.top?` · en yoğun ${esc(L.top)}`:""}${x.peak_cpu!=null?` · son 5 dk en yüksek CPU %${x.peak_cpu}`:""}`
+        : "Kapanmadan önceye ait ölçüm yok (Gözcü o sırada çalışmıyordu)";
+      const bug = String(x.bug)==="0" ? '<span class="tag warn" title="Hata ekranı (mavi ekran) olmadan kapanmış: elektrik kesilmesi ya da donanımın kendini kapatması, ör. ısı koruması">ani güç kaybı</span>' : `<span class="tag bad" title="Mavi ekran hata kodu">hata kodu ${esc(x.bug)}</span>`;
+      return `<div class="li"><div style="white-space:normal"><div class="n"><span class="dot bad"></span>&nbsp; ${dt(x.boot)} açılışından önce ${bug}</div><div class="muted" style="font-size:12px;margin-top:2px">${det}</div></div><span></span></div>`; }).join("");
 }
 
 /* ================= İŞLEMLER ================= */

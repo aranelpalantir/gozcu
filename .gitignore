@@ -13,6 +13,8 @@ thermal.jsonl
 thermal_state.json
 backups/
 *.tmp
+*.bak
+*.bozuk
 
 # Önbellek
 __pycache__/

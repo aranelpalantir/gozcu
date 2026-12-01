@@ -423,20 +423,41 @@ _sig_pending = set()
 _sig_lock = threading.Lock()
 
 
+SIG_BATCH = 20            # tek PowerShell'de bakılan dosya (büyük gruplar açılışta zaman aşımına uğruyordu)
+SIG_RETRIES = 3           # başarısız kontrol kaç kez yeniden denenir
+_sig_fail = {}            # yol (lower) -> [deneme sayısı, sonraki deneme zamanı, özgün yol]
+
+
 def sig_request(path):
     if not path:
         return
     k = path.lower()
     with _sig_lock:
-        if k not in SIG and k not in _sig_pending:
+        if k not in SIG and path not in _sig_pending and k not in _sig_fail:
             _sig_pending.add(path)
+
+
+def _sig_failed(p):
+    """Kontrol sonuçsuz kaldı: birkaç kez yeniden dene, sonra 'Unknown' olarak işaretle.
+    Deneme sürerken SIG'de kayıt olmadığından sig_of None döner (yeni program uyarısı beklemede kalır)."""
+    k = p.lower()
+    n = (_sig_fail.get(k) or [0])[0] + 1
+    if n > SIG_RETRIES:
+        _sig_fail.pop(k, None)
+        SIG[k] = {"s": "Unknown", "n": ""}
+    else:
+        _sig_fail[k] = [n, time.time() + 60 * n, p]
 
 
 def _sig_worker():
     while True:
         time.sleep(3)
+        now = time.time()
         with _sig_lock:
-            batch = list(_sig_pending)[:60]
+            for k, (n, due, p) in list(_sig_fail.items()):
+                if due <= now and p not in _sig_pending:
+                    _sig_pending.add(p)
+            batch = list(_sig_pending)[:SIG_BATCH]
         if not batch:
             continue
         tmp = os.path.join(tempfile.gettempdir(), f"sysdash_sig_{os.getpid()}.json")
@@ -444,31 +465,37 @@ def _sig_worker():
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(batch, f)
             res = ps_json(
-                "$paths = @(Get-Content -Raw -Encoding UTF8 $env:SYSDASH_ARG | ConvertFrom-Json);"
-                " $out = foreach($x in $paths){ $x = [string]$x;"
+                # Windows PowerShell 5.1'de ConvertFrom-Json diziyi tek nesne olarak verir; @( ... | ConvertFrom-Json)
+                # tüm yolları tek bir "yol" yapıyordu (her grup Unknown dönüyordu). Önce değişkene ata, sonra dolaş.
+                "$paths = Get-Content -Raw -Encoding UTF8 $env:SYSDASH_ARG | ConvertFrom-Json;"
+                " $out = foreach($x in @($paths)){ $x = [string]$x;"
                 " $s = Get-AuthenticodeSignature -LiteralPath $x -ErrorAction SilentlyContinue;"
                 " [pscustomobject]@{p=$x; s=\"$($s.Status)\";"
                 " n=$(if($s -and $s.SignerCertificate){[string]$s.SignerCertificate.Subject}else{''})} };"
-                " $out | ConvertTo-Json -Compress", timeout=180, env_extra={"SYSDASH_ARG": tmp})
+                " $out | ConvertTo-Json -Compress", timeout=120, env_extra={"SYSDASH_ARG": tmp})
             got = set()
-            for r in res:
-                p = r.get("p") or ""
-                signer = r.get("n") or ""
-                cn = signer
-                if "CN=" in signer:
-                    cn = signer.split("CN=", 1)[1].split(",")[0].strip('"')
-                SIG[p.lower()] = {"s": r.get("s") or "Unknown", "n": cn}
-                got.add(p)
             with _sig_lock:
+                for r in res:
+                    p = r.get("p") or ""
+                    status = r.get("s") or ""
+                    if not status or status == "UnknownError":   # dosya okunamadı / geçici hata
+                        continue
+                    signer = r.get("n") or ""
+                    cn = signer
+                    if "CN=" in signer:
+                        cn = signer.split("CN=", 1)[1].split(",")[0].strip('"')
+                    SIG[p.lower()] = {"s": status, "n": cn}
+                    _sig_fail.pop(p.lower(), None)
+                    got.add(p)
                 for p in batch:
                     if p not in got:
-                        SIG[p.lower()] = {"s": "Unknown", "n": ""}
+                        _sig_failed(p)
                     _sig_pending.discard(p)
         except Exception:
             traceback.print_exc()
             with _sig_lock:
                 for p in batch:
-                    SIG[p.lower()] = {"s": "Unknown", "n": ""}
+                    _sig_failed(p)
                     _sig_pending.discard(p)
         finally:
             try:
@@ -2832,7 +2859,7 @@ def post_blockcountry(b):
     try:
         code, out, err = run_ps(
             "Get-NetFirewallRule -DisplayName ($env:SYSDASH_PFX + $env:SYSDASH_CC + ' (*') -ErrorAction SilentlyContinue | Remove-NetFirewallRule;"
-            " $chunks = @(Get-Content -Raw -Encoding UTF8 $env:SYSDASH_ARG | ConvertFrom-Json); $n = $chunks.Count; $i = 0;"
+            " $chunks = Get-Content -Raw -Encoding UTF8 $env:SYSDASH_ARG | ConvertFrom-Json; $chunks = @($chunks); $n = $chunks.Count; $i = 0;"
             " foreach ($c in $chunks) { $i++; foreach ($d in 'Outbound','Inbound') {"
             " New-NetFirewallRule -DisplayName ($env:SYSDASH_PFX + $env:SYSDASH_CC + \" ($i/$n) \" + $d) -Group 'SysDash'"
             " -Direction $d -Action Block -RemoteAddress ($c -split ',') -Profile Any | Out-Null } }",

@@ -86,6 +86,8 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
 - İnternetten gelen bağlantılar
 - Temp / Downloads / Public gibi klasörlerden çalışıp internete bağlanan programlar
 - İmzasız veya imzası bozuk programların internete bağlanması
+- İlk kez internete çıkan program (ad + imzalayan; imzasızsa ad + yol). İmzası henüz doğrulanamamış programlar için karar verilmez (kontrol birkaç kez yeniden denenir);
+  yol ve addaki sürüm numaraları yok sayılır, böylece güncellemeler "yeni program" sayılmaz
 - Sistem işlemi taklidi (ör. `C:\Windows\System32` dışında çalışan `svchost.exe`)
 
 ## Yönetici gerektirenler
@@ -101,7 +103,8 @@ Panel normal kullanıcıyla da çalışır; sol alttaki **“Yönetici olarak ye
 ## Ağ özellikleri (yönetici gerekir)
 
 - **Canlı Akış → Ağ trafiği:** işlem ve bağlantı başına gelen/giden bayt, son aktarımlar, tek tıkla işlem/IP engelleme.
-- **Trafik geçmişi:** günlük/işlem bazlı toplamlar `nettraffic.json` içinde 60 gün tutulur.
+- **Trafik geçmişi:** günlük/işlem bazlı toplamlar `nettraffic.json` içinde 60 gün tutulur. Dosya diske zorlanarak yazılır ve bir önceki hali
+  `nettraffic.json.bak` olarak saklanır; ani kapanmada bozulursa Gözcü yedekten devam eder (bozuk dosya `nettraffic.json.bozuk` olarak bırakılır).
 - **DNS sorguları:** hangi işlem hangi alan adını çözdü; DGA / tünelleme / çok sayıda başarısız sorgu uyarıları.
 - **İnterneti kes:** üst çubuktaki düğme tüm internet erişimini güvenlik duvarı kuralıyla keser (yerel ağ etkilenmez), isteğe bağlı otomatik geri açma süresiyle.
 - **Ülke / kuruluş (ASN):** `geodata/` klasöründeki çevrimdışı veritabanından. Veri: [IP Geolocation by DB-IP](https://db-ip.com), CC BY 4.0

@@ -461,6 +461,48 @@ MIN_KNOWN_CC = 3                  # islemin gecmisi bu kadar ulke icermiyorsa "o
 BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe"}
 KEEP_DAYS = 60
 MAX_DESTS = 400
+_VER_RE = re.compile(r"\d+(?:\.\d+)*")
+
+
+def prog_key(key):
+    """Program anahtarındaki sayıları/sürüm numaralarını (1.25.3131.0, alpha.13.2, office16 gibi) '#' yapar:
+    bir güncelleme (WindowsApps paket klasörü, sürümlü exe adı) programı yeniden 'ilk kez internete çıkan' yapmasın."""
+    return _VER_RE.sub("#", key.lower())
+
+
+def write_json_safe(path, data):
+    """Ani kapanmaya dayanıklı kayıt: geçici dosyaya yaz + diske zorla (fsync), eskisini .bak yap, değiştir.
+    fsync olmadan elektrik kesilmesinde dosya boş/bozuk kalabiliyordu."""
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+        f.flush()
+        os.fsync(f.fileno())
+    if os.path.exists(path):
+        os.replace(path, path + ".bak")
+    os.replace(tmp, path)
+
+
+def read_json_safe(path):
+    """Kaydı okur; okunamazsa (ani kapanmada bozulmuş) .bak yedeğinden döner, bozuk dosyayı .bozuk olarak saklar.
+    Döner: (veri ya da None, kaynak: 'ana' | 'yedek' | None)"""
+    for src, p in (("ana", path), ("yedek", path + ".bak")):
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            if not isinstance(d, dict):
+                raise ValueError("beklenmeyen biçim")
+            if src == "yedek":
+                try:
+                    os.replace(path, path + ".bozuk")
+                except OSError:
+                    pass
+            return d, src
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            continue
+    return None, None
 
 
 def _entropy(s):
@@ -503,22 +545,23 @@ class NetWatch(threading.Thread):
         self.session_ccs = {}
         self.exes = set()         # bilinen program anahtarlari (ad|imzalayan veya yol)
         self.first_run = None
+        self.load_src = None      # 'ana' | 'yedek' | None (kayıt yok ya da okunamadı)
         self.exe_of = lambda pid: ""
         self.sig_of = lambda exe: None
         self.geo_cc = lambda ip: ""
 
     # -- disk
     def load(self):
-        try:
-            with open(self.path, "r", encoding="utf-8") as f:
-                d = json.load(f)
-            self.hist = d.get("hist", {})
-            self.dests = {k: set(v) for k, v in d.get("dests", {}).items()}
-            self.ccs = {k: set(v) for k, v in d.get("ccs", {}).items()}
-            self.exes = set(d.get("exes", []))
-            self.first_run = d.get("first_run")
-        except (OSError, ValueError):
-            pass
+        d, self.load_src = read_json_safe(self.path)
+        if d:
+            try:
+                self.hist = d.get("hist", {})
+                self.dests = {k: set(v) for k, v in d.get("dests", {}).items()}
+                self.ccs = {k: set(v) for k, v in d.get("ccs", {}).items()}
+                self.exes = {prog_key(k) for k in d.get("exes", [])}   # eski kayıtlar da sürümsüz anahtara çevrilir
+                self.first_run = d.get("first_run")
+            except (AttributeError, TypeError, ValueError):
+                traceback.print_exc()
         if not self.first_run:
             self.first_run = time.time()
 
@@ -538,11 +581,8 @@ class NetWatch(threading.Thread):
             data = {"hist": self.hist, "dests": {k: sorted(v) for k, v in self.dests.items()},
                     "ccs": {k: sorted(v) for k, v in self.ccs.items()}, "exes": sorted(self.exes),
                     "first_run": self.first_run}
-        tmp = self.path + ".tmp"
         try:
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(data, f)
-            os.replace(tmp, self.path)
+            write_json_safe(self.path, data)
         except OSError:
             pass
 
@@ -652,9 +692,11 @@ class NetWatch(threading.Thread):
             exe = self.exe_of(pid)
             if exe:
                 sg = self.sig_of(exe)
-                if sg is not None:
+                # None: imza henüz kontrol ediliyor / yeniden deneniyor. Unknown: doğrulanamadı.
+                # İkisinde de karar verilmez; aksi halde imzalı program imzasız sanılıp yanlışlıkla "ilk kez" sayılıyordu.
+                if sg is not None and sg.get("s") not in ("Unknown", "", None):
                     signed = sg.get("s") == "Valid" and sg.get("n")
-                    key = low + "|" + (sg["n"].lower() if signed else exe.lower())
+                    key = prog_key(low + "|" + (sg["n"] if signed else exe))
                     if key not in self.exes:
                         self.exes.add(key)
                         if not learning:

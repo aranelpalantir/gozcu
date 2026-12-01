@@ -21,7 +21,7 @@ Country/ASN lookups use an offline database, so lookups never leave your machine
   (encoded PowerShell, download-and-run, LOLBin abuse, Office → shell chains).
 - **Network:** all TCP/UDP connections, listening ports with a risk database, per-process and per-connection traffic via Windows **ETW** (no driver needed),
   DNS queries per process, country/ASN of remote addresses, daily traffic history.
-- **Alerts:** new/unusual destinations, high sustained upload, first-time internet access by a program, new countries, beaconing, DGA/DNS-tunnelling patterns,
+- **Alerts:** new/unusual destinations, high sustained upload, first-time internet access by a program (no decision while its signature is still unverified; version numbers in names/paths are ignored so updates don't count as new), new countries, beaconing, DGA/DNS-tunnelling patterns,
   suspicious remote ports, unsigned programs going online. Optional desktop and Telegram notifications.
 - **Firewall tools:** rule health analysis (over-broad allows, risky listening ports, dead/duplicate/conflicting rules), one-click disable or restrict a rule's
   remote addresses, backup/restore (`netsh advfirewall export/import`), change monitoring, block a program / IP / country, and a one-click "cut internet" switch with an auto-restore timer.

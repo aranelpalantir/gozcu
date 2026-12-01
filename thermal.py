@@ -172,13 +172,14 @@ class ThermalWatch(threading.Thread):
 
     # ---- kalıcı durum
     def _load_state(self):
-        try:
-            with open(self.state_path, "r", encoding="utf-8") as f:
-                s = json.load(f)
+        for p in (self.state_path, self.state_path + ".bak"):     # ani kapanmada bozulduysa yedekten
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    s = json.load(f)
                 if isinstance(s, dict):
                     return s
-        except (OSError, ValueError):
-            pass
+            except (OSError, ValueError):
+                continue
         return {"since": time.time(), "alerted": []}
 
     def _save_state(self):
@@ -186,6 +187,10 @@ class ThermalWatch(threading.Thread):
             tmp = self.state_path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(self.state, f)
+                f.flush()
+                os.fsync(f.fileno())
+            if os.path.exists(self.state_path):
+                os.replace(self.state_path, self.state_path + ".bak")
             os.replace(tmp, self.state_path)
         except OSError:
             pass

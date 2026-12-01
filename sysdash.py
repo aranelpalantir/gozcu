@@ -1000,7 +1000,9 @@ class Monitor(threading.Thread):
                                    f'Geçici/şüpheli klasördeki program internete bağlanıyor: {r["exe"]}',
                                    pid=r["pid"], name=r["name"])
                 s = sig_of(r["exe"])
-                if s and s["s"] in ("NotSigned", "HashMismatch", "NotTrusted"):
+                packaged = "\\windowsapps\\" in r["exe"].lower() or "\\systemapps\\" in r["exe"].lower()
+                if s and s["s"] in ("NotSigned", "HashMismatch", "NotTrusted") and not (s["s"] == "NotSigned" and packaged):
+                    # Mağaza/MSIX uygulamaları katalogla imzalanır; exe "NotSigned" görünür ama imzasız değildir
                     self.add_alert(("unsigned", r["exe"].lower()), "warn" if s["s"] == "NotSigned" else "high",
                                    f'İmzasız program internete bağlanıyor ({s["s"]}): {r["exe"]}',
                                    pid=r["pid"], name=r["name"])

@@ -472,6 +472,13 @@ def prog_key(key):
     return _VER_RE.sub("#", key.lower())
 
 
+def is_packaged(exe):
+    """Mağaza/MSIX paket uygulaması mı? (Katalogla imzalanır; Get-AuthenticodeSignature exe'yi 'NotSigned' gösterir.
+    Bu klasörlere yalnızca sistem yazabilir.)"""
+    e = (exe or "").lower()
+    return "\\windowsapps\\" in e or "\\systemapps\\" in e
+
+
 def write_json_safe(path, data):
     """Ani kapanmaya dayanıklı kayıt: geçici dosyaya yaz + diske zorla (fsync), eskisini .bak yap, değiştir.
     fsync olmadan elektrik kesilmesinde dosya boş/bozuk kalabiliyordu."""
@@ -708,8 +715,12 @@ class NetWatch(threading.Thread):
                     key = prog_key(low + "|" + (sg["n"] if signed else exe))
                     if key not in self.exes:
                         self.exes.add(key)
-                        if not learning:
-                            bad = sg.get("s") in ("NotSigned", "HashMismatch", "NotTrusted")
+                        # Eski sürümde imza okunamadığı için aynı dosya yol anahtarıyla öğrenilmiş olabilir:
+                        # imzalı anahtar ilk kez görülse de program yeni değil
+                        legacy = signed and prog_key(low + "|" + exe) in self.exes
+                        if not learning and not legacy:
+                            bad = (sg.get("s") in ("NotSigned", "HashMismatch", "NotTrusted")
+                                   and not (sg.get("s") == "NotSigned" and is_packaged(exe)))
                             self.alert(("newprog", key), "high" if bad else "warn",
                                        f"İlk kez internete çıkan program: {name} (PID {pid}) → {rip}:{rport}. "
                                        f"Yol: {exe}. İmza: {sg.get('s')}" + (f" ({sg['n']})" if sg.get("n") else ""),

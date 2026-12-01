@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "gozcu-dev",
+      "runtimeExecutable": ".venv\\Scripts\\python.exe",
+      "runtimeArgs": ["sysdash.py", "--port", "8899", "--no-browser"],
+      "env": { "GOZCU_NO_NOTIFY": "1" },
+      "port": 8899
+    }
+  ]
+}

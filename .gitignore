@@ -22,3 +22,7 @@ build/
 dist/
 .build-venv/
 *.spec
+
+# Gelistirme ortami
+.venv/
+.claude/settings.local.json

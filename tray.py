@@ -9,6 +9,7 @@ Simge kendi iş parçacığında, gizli bir pencerenin ileti döngüsüyle çal�
 başlarsa simge yeniden eklenir. Masaüstü oturumu yoksa (servis, uzak komut) sessizce devre dışı kalır.
 """
 import ctypes
+import itertools
 import threading
 import traceback
 from ctypes import wintypes
@@ -25,6 +26,7 @@ IDI_APPLICATION = 32512
 CMD_OPEN, CMD_QUIT = 1, 2
 TIP_SECS = 5
 
+_CLASS_SEQ = itertools.count(1)       # pencere sınıfı adı süreç içinde benzersiz olmalı
 LRESULT = ctypes.c_ssize_t
 WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
 
@@ -187,7 +189,7 @@ class Tray(threading.Thread):
             self._proc = WNDPROC(self._wndproc)
             cls = WNDCLASSW()
             cls.lpfnWndProc, cls.hInstance = self._proc, hinst
-            cls.lpszClassName = f"GozcuTray{id(self):x}"
+            cls.lpszClassName = f"GozcuTray{next(_CLASS_SEQ)}"
             if not u.RegisterClassW(ctypes.byref(cls)):
                 raise OSError("pencere sınıfı kaydedilemedi")
             self._taskbar_created = u.RegisterWindowMessageW("TaskbarCreated")

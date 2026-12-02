@@ -701,13 +701,18 @@ async function loadTg(){ TG=await api("/api/notify"); const b=$("#tgbtn"); if(!b
   b.title = TG.enabled ? `Telegram bildirimi açık (${TG.min==="warn"?"orta ve yüksek":"yalnızca yüksek"} öncelik)` : "Uyarıları Telegram'a gönder"; }
 $("#tgbtn").onclick = async()=>{
   if(!TG) await loadTg();
+  let sumH=-1; try{ sumH=(await api("/api/settings")).values.summary_hour; }catch(e){}
   const v = await uiAsk({title:"Telegram bildirimleri",ok:TG.configured?"Kaydet ve test et":"Kaydet ve test et",
     text:`Uyarılar kendi Telegram botunuza gönderilir.\n1) Telegram'da @BotFather ile /newbot yazıp bir bot oluşturun ve token'ı aşağı yapıştırın.\n2) Botunuza bir mesaj (örn. /start) yazın. Chat ID boşsa otomatik bulunur.\n\nToken bu bilgisayarda yalnızca sizin Windows hesabınızın çözebileceği şekilde şifreli saklanır. Mesajlarda işlem adı, IP ve dosya yolu bulunabilir.`+(TG.configured?`\n\nŞu an ${TG.enabled?"AÇIK":"KAPALI"}${TG.bot?` · bot: @${TG.bot}`:""} · sohbet: ${TG.chat}`:""),
     inputs:[{key:"token",label:TG.has_token?"Bot token (boş bırakırsanız kayıtlı olan kullanılır)":"Bot token",type:"password",placeholder:"123456:ABC-DEF…"},
-            {key:"chat",label:"Chat ID (isteğe bağlı)",value:"",placeholder:TG.chat?`kayıtlı: ${TG.chat}`:"boş = otomatik bul"}],
+            {key:"chat",label:"Chat ID (isteğe bağlı)",value:"",placeholder:TG.chat?`kayıtlı: ${TG.chat}`:"boş = otomatik bul"},
+            {key:"sumhour",label:"Günlük özet saati (0–23). Boş bırakırsanız özet gönderilmez.",type:"number",value:sumH>=0?sumH:"",placeholder:"ör. 21"}],
+    html:TG.configured?`<div style="margin-top:12px"><button type="button" class="sm" id="sumnow" title="Son 24 saatin özetini hemen Telegram'a gönderir">Özeti şimdi gönder</button></div>`:"",
+    mount:ov=>{ const b=ov.querySelector("#sumnow"); if(b) b.onclick=async()=>{ b.disabled=true; b.textContent="Gönderiliyor…"; const r=await post("/api/notify/summary",{}); b.disabled=false; b.textContent="Özeti şimdi gönder"; r.ok?toast("Özet gönderildi, Telegram'ı kontrol edin"):toast("Özet gönderilemedi: "+r.error,1); }; },
     choices:[{label:"Sadece yüksek öncelik",value:"high"},{label:"Orta ve yüksek",value:"warn"},{label:"Kapalı",value:"off"}],choice:TG.enabled?TG.min:(TG.configured?"off":"high")});
   if(v===null) return;
   if(!TG.has_token && v.choice!=="off" && !String(v.token||"").trim()){ toast("Token gerekli",1); return; }
+  const sh=String(v.sumhour??"").trim(); await post("/api/settings",{summary_hour: sh===""?-1:Math.max(0,Math.min(23,Math.floor(+sh)||0))});
   const r=await post("/api/notify/save",{token:v.token,chat:v.chat,min:v.choice});
   if(!r.ok){ toast(r.error||"Kaydedilemedi",1); loadTg(); return; }
   if(v.choice==="off"){ toast("Telegram bildirimleri kapatıldı"); loadTg(); return; }

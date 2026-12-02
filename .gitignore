@@ -15,6 +15,7 @@ settings.json
 reshist.jsonl
 persist_snapshot.json
 pin.json
+summary_state.json
 backups/
 *.tmp
 *.bak

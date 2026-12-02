@@ -2647,6 +2647,83 @@ def post_notify_test(b):
     return {"ok": ok, "error": e}
 
 
+# ---- Günlük Telegram özeti (kullanıcının seçtiği saatte, günde bir kez)
+import summary   # noqa: E402
+SUMMARY_FILE = os.path.join(APP_DIR, "summary_state.json")
+
+
+def summary_text(now=None):
+    now = now or time.time()
+    disks = []
+    for p in psutil.disk_partitions(all=False):
+        if "cdrom" in p.opts or not p.fstype:
+            continue
+        try:
+            u = psutil.disk_usage(p.mountpoint)
+            disks.append({"mount": p.mountpoint, "pct": u.percent, "free": u.free})
+        except OSError:
+            pass
+    traffic = None
+    if NETWATCH is not None:
+        try:
+            traffic = NETWATCH.history(1)
+        except Exception:
+            traceback.print_exc()
+    return summary.build(now, socket.gethostname(), VERSION, alerts=api_alerthistory({"days": ["2"]})["rows"],
+                         traffic=traffic, res=RESHIST.query(24, now), disks=disks, uptime=now - psutil.boot_time())
+
+
+def _summary_last():
+    try:
+        with open(SUMMARY_FILE, "r", encoding="utf-8") as f:
+            return str(json.load(f).get("day") or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def summary_send():
+    """-> (ok, hata). Özeti hemen gönderir (Telegram ayarlıysa; uyarı düzeyi süzgecine takılmaz)."""
+    if not NOTIFY or not (NOTIFY.token and NOTIFY.chat):
+        return False, "Önce Telegram bildirimlerini ayarlayın"
+    try:
+        NOTIFY._send(summary_text())
+        NOTIFY.last_ok, NOTIFY.last_err = time.time(), ""
+        return True, ""
+    except Exception as e:
+        return False, str(e)
+
+
+def api_summary(q):
+    return {"text": summary_text(), "hour": SETTINGS.get("summary_hour"), "last_day": _summary_last(),
+            "telegram": bool(NOTIFY and NOTIFY.enabled)}
+
+
+def post_summary_send(b):
+    ok, err = summary_send()
+    return {"ok": ok, "error": err}
+
+
+def _summary_loop():
+    time.sleep(120)          # açılışta veriler toplansın
+    last_try = 0
+    while True:
+        try:
+            now = time.time()
+            if (NOTIFY is not None and NOTIFY.enabled and not os.environ.get("GOZCU_NO_NOTIFY")
+                    and now - last_try > 600 and summary.due(SETTINGS.get("summary_hour"), now, _summary_last())):
+                last_try = now
+                ok, err = summary_send()
+                if ok:
+                    with open(SUMMARY_FILE, "w", encoding="utf-8") as f:
+                        json.dump({"day": time.strftime("%Y-%m-%d", time.localtime(now)), "t": now}, f)
+                    MON.add_event("action", "info", "Günlük özet Telegram'a gönderildi")
+                else:
+                    NOTIFY.last_err = f"Günlük özet gönderilemedi: {err}"
+        except Exception:
+            traceback.print_exc()
+        time.sleep(60)
+
+
 TASK_NAME = "Gozcu"
 
 
@@ -4218,7 +4295,7 @@ GET_ROUTES = {
     "/api/network": api_network, "/api/security": api_security, "/api/scan": api_scan_status,
     "/api/drives": api_drives, "/api/token": lambda q: {"token": TOKEN}, "/api/ping": lambda q: {"app": "gozcu"}, "/api/tray": lambda q: {"on": TRAY is not None, "ok": bool(TRAY and TRAY.ok), "status": TRAY.status if TRAY else "kapalı", "tip": tray_tip()}, "/api/suppress": api_suppress, "/api/trustports": api_trustports, "/api/alerts": api_alerts, "/api/alerthistory": api_alerthistory, "/api/autostart": api_autostart, "/api/baseline": api_baseline,
     "/api/cleanup": api_cleanup,
-    "/api/settings": api_settings, "/api/hosts": api_hosts, "/api/reshist": api_reshist, "/api/version": api_version, "/api/geo": api_geo,
+    "/api/settings": api_settings, "/api/summary": api_summary, "/api/hosts": api_hosts, "/api/reshist": api_reshist, "/api/version": api_version, "/api/geo": api_geo,
     "/api/thermal": lambda q: THERMAL.summary(points=int((q.get("points") or ["720"])[0])) if THERMAL is not None else {"status": "yok"},
 }
 POST_ROUTES = {
@@ -4227,7 +4304,7 @@ POST_ROUTES = {
     "/api/scan/cancel": post_scan_cancel, "/api/elevate": post_elevate, "/api/alerts/clear": post_clear_alerts,
     "/api/suspend": post_suspend, "/api/priority": post_priority, "/api/baseline/save": post_baseline_save,
     "/api/cleanup": post_cleanup,
-    "/api/settings": post_settings, "/api/update/check": post_update_check, "/api/update/install": post_update_install,
+    "/api/settings": post_settings, "/api/update/check": post_update_check, "/api/update/install": post_update_install, "/api/notify/summary": post_summary_send,
     "/api/hosts/block": post_hosts_block, "/api/hosts/unblock": post_hosts_unblock, "/api/hosts/line": post_hosts_line, "/api/geo/download": post_geo_download,
 }
 
@@ -4451,6 +4528,7 @@ def main():
     threading.Thread(target=_sig_worker, daemon=True).start()
     threading.Thread(target=_netcut_loop, daemon=True).start()
     threading.Thread(target=_update_loop, daemon=True).start()
+    threading.Thread(target=_summary_loop, daemon=True).start()
     if FROZEN:
         updater.cleanup_leftovers(sys.executable)     # önceki güncellemeden kalan Gozcu.exe.old
     if GEO is not None:

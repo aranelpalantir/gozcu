@@ -16,6 +16,7 @@ SPEC = {
     "disk_pct": (95, 50, 100),
     "temp_warn": (88, 50, 110),      # °C, 2 dk üzerinde -> uyarı
     "temp_high": (95, 55, 115),      # °C, 1 dk üzerinde -> yüksek öncelik
+    "summary_hour": (-1, -1, 23),    # günlük Telegram özetinin saati (0-23); -1 = özet gönderilmez
     "update_check": (False, None, None),   # günde bir GitHub'da yeni sürüm var mı diye bak (varsayılan kapalı)
 }
 

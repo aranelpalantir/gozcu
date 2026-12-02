@@ -6,6 +6,8 @@ Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürü
 
 ### Yeni
 
+- **Günlük Telegram özeti:** Telegram penceresinde seçtiğiniz saatte günde bir kez tek mesaj: son 24 saatin uyarıları, sistemdeki değişiklikler,
+  CPU/bellek, dolmak üzere olan diskler ve en çok veri kullanan programlar. Varsayılan kapalı.
 - **PIN ile panel kilidi:** isteğe bağlı. Açıldığında panel, veriler ve eylemler PIN girilmeden kullanılamaz; denetim Gözcü'nün kendisinde yapıldığı için
   tarayıcının geliştirici araçlarıyla atlatılamaz. Belirlenen süre işlem yapılmazsa panel kendiliğinden kilitlenir, yanlış denemelerde bekleme süresi artar.
   Unutulan PIN yönetici komut satırından `Gozcu.exe --reset-pin` ile kaldırılır.

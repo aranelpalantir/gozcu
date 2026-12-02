@@ -147,13 +147,16 @@ Panel normal kullanıcıyla da çalışır; sol alttaki **“Yönetici olarak ye
 - **Değişiklik izleme:** profil kapatılması, varsayılan gelen eylemin değişmesi, yeni gelen izin kuralı, silinen engeller (panel kapalıyken olanlar dahil) uyarı üretir.
 - **İnterneti kes / ülke engelle / program engelle:** tek tıkla ve geri alınabilir.
 - **Telegram bildirimleri:** üst çubuktaki *✈ Telegram*; bot token'ı Windows DPAPI ile şifreli saklanır, hız sınırı vardır.
+- **Günlük Telegram özeti:** aynı pencerede bir saat (0–23) seçerseniz günde bir kez tek mesaj gelir: son 24 saatin uyarıları, sistemde ne değişti
+  (yeni program, yeni cihaz, yeni başlangıç/görev/servis kaydı, hosts ve güvenlik duvarı değişiklikleri), CPU/bellek, dolmak üzere olan diskler ve
+  en çok veri kullanan programlar. Bilgisayar o saatte kapalıysa özet aynı gün Gözcü açıldığında gönderilir. *Özeti şimdi gönder* ile denenebilir.
 - **Uyarıları yönetme:** her uyarının yanında *Sustur* (işlem + tür bazlı, *Susturulanlar* listesinden geri alınır; Telegram'a da gitmez), kalıcı **Uyarı geçmişi** (`alerts.jsonl`).
 - **Süreli program engelleme:** bir programın internetini 15 dk / 1 saat / 4 saat ya da süresiz kesin; süre dolunca kendiliğinden kalkar.
 - **Açılışta başlat:** sol alttaki düğme, oturum açılınca arka planda yönetici yetkisiyle başlatan bir zamanlanmış görev (`Gozcu`) oluşturur.
 
 ## Yerel veri dosyaları (depoya girmez)
 
-`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json`, `thermal.jsonl`, `thermal_state.json`, `reshist.jsonl`, `settings.json`, `persist_snapshot.json`, `pin.json` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
+`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json`, `thermal.jsonl`, `thermal_state.json`, `reshist.jsonl`, `settings.json`, `persist_snapshot.json`, `pin.json`, `summary_state.json` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
 Hepsi yalnızca bu bilgisayarda durur. İndirdiğiniz IP veritabanları için `geodata/README.md`'ye bakın.
 
 ## Geliştirme ve testler

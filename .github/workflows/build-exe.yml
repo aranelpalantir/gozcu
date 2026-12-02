@@ -31,6 +31,21 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = "${{ github.ref_name }}"
+          # Sürüm notları CHANGELOG.md içindeki "## <etiket>" bölümünden alınır; bölüm yoksa GitHub kendisi üretir.
+          $lines = @(Get-Content CHANGELOG.md -Encoding utf8)
+          $start = [array]::IndexOf($lines, "## $tag")
+          $notes = @()
+          if ($start -ge 0 -and $start -lt $lines.Count - 1) {
+            foreach ($l in $lines[($start + 1)..($lines.Count - 1)]) { if ($l -like '## *') { break }; $notes += $l }
+          }
+          $text = ($notes -join "`n").Trim()
           gh release view $tag 2>$null
-          if ($LASTEXITCODE -ne 0) { gh release create $tag --title "Gözcü $tag" --generate-notes --prerelease }
+          if ($LASTEXITCODE -ne 0) {
+            if ($text) {
+              Set-Content -Path release-notes.md -Value $text -Encoding utf8
+              gh release create $tag --title "Gözcü $tag" --notes-file release-notes.md --prerelease
+            } else {
+              gh release create $tag --title "Gözcü $tag" --generate-notes --prerelease
+            }
+          }
           gh release upload $tag dist/Gozcu.exe dist/Gozcu.exe.sha256 --clobber

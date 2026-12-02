@@ -1,0 +1,30 @@
+# Sürüm notları
+
+Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürüm sayfasındaki notlar bu dosyadaki ilgili bölümden alınır.
+
+## v0.5.0
+
+### Yeni
+
+- **Uzun süreli kaynak geçmişi:** Genel Bakış'taki CPU / bellek / ağ grafikleri canlı görünümün yanında **1 saat / 24 saat / 7 gün** gösterir.
+  Dakikalık ortalamalar 7 gün saklanır ve Gözcü yeniden başlasa da kaybolmaz; CPU için dakikadaki en yüksek değer ayrıca çizilir.
+- **Ayarlar penceresi** (sol alttaki ⚙): CPU, bellek, disk ve sıcaklık uyarı eşikleri ile eşiğin üzerinde kalma süresi panelden değiştirilebilir.
+- **Sürüm gösterimi ve güncelleme** (yalnızca `Gozcu.exe`): sol altta kurulu sürüm görünür. *güncelleme var mı?* bağlantısı GitHub'daki sürümlere bakar;
+  isteğe bağlı günlük denetim Ayarlar'dan açılır (varsayılan kapalı). Yeni sürüm varsa **indir ve kur** ile yeni `Gozcu.exe` indirilir, sürümdeki SHA-256
+  özetiyle doğrulanır, çalışan dosyanın yerine konur ve Gözcü aynı portta yeniden başlar. Onayınız olmadan hiçbir şey indirilmez.
+- **IP veritabanını panelden indir** (Ağ sekmesi): DB-IP Lite ülke / kuruluş dosyalarının en yenisi tek tıkla indirilir ve yeniden başlatmadan yüklenir.
+
+### Düzeltmeler
+
+- Kodlanmış PowerShell komutu uyarısı en yaygın biçimi (`powershell -enc …`) ve `/enc`, `-EncodedC…` gibi kısaltmaları kaçırıyordu.
+- Günlerce açık kalan Gözcü'de ters DNS önbelleği ve uyarı kayıtları sınırsız büyüyordu; artık sınırlı. Sonuçsuz kalan ters DNS aramaları yeniden denenir.
+- Olay kimlikleri birden çok iş parçacığından aynı anda üretildiğinde çakışabiliyordu.
+
+### Geliştirme
+
+- Otomatik testler (`tests/`) ve her gönderimde çalışan GitHub Actions iş akışı eklendi.
+
+### Notlar
+
+- Bu sürüme önceki bir sürümden geçerken `Gozcu.exe` dosyasını bir kez elle değiştirmeniz gerekir; panelden güncelleme bu sürümden sonra kullanılabilir.
+- `Gozcu.exe` dijital olarak imzalı değildir. Güncellemedeki özet denetimi indirmenin bozulmadığını gösterir, yayımcıyı kanıtlamaz.

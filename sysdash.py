@@ -75,6 +75,14 @@ def is_admin():
 
 ADMIN = is_admin()
 
+# PIN ile panel kilidi. Yönetici olarak çalışan Gozcu.exe özeti yalnızca yöneticilerin erişebildiği bir klasörde
+# tutar (standart yetkili bir program dosyayı okuyup silemesin); diğer durumlarda veri klasöründe durur.
+from auth import PinAuth, LOCK_HTML   # noqa: E402
+if FROZEN and ADMIN:
+    AUTH = PinAuth(os.path.join(os.environ.get("ProgramData") or r"C:\ProgramData", "Gozcu", "pin.json"), protect=True)
+else:
+    AUTH = PinAuth(os.path.join(APP_DIR, "pin.json"))
+
 # --------------------------------------------------------------------------
 # Port / risk bilgisi
 # --------------------------------------------------------------------------
@@ -2705,8 +2713,11 @@ def tray_start():
         return
     try:
         from tray import Tray
-        TRAY = Tray(os.path.join(RES_DIR, "gozcu.ico"), tray_tip,
-                    lambda: webbrowser.open(f"http://127.0.0.1:{PORT}"), lambda: post_quit({}))
+        open_panel = lambda: webbrowser.open(f"http://127.0.0.1:{PORT}")   # noqa: E731
+        # PIN açıkken tepsiden doğrudan kapatılamaz: panel açılır, kapatma orada PIN'den sonra yapılır
+        TRAY = Tray(os.path.join(RES_DIR, "gozcu.ico"), tray_tip, open_panel,
+                    lambda: open_panel() if AUTH.enabled else post_quit({}),
+                    quit_label_fn=lambda: "Gözcü'yü kapat (panelden, PIN ister)" if AUTH.enabled else "Gözcü'yü kapat")
         TRAY.start()
     except Exception:
         traceback.print_exc()
@@ -4230,23 +4241,87 @@ class Handler(BaseHTTPRequestHandler):
     def host_ok(self):
         return self.headers.get("Host", "") in (f"127.0.0.1:{PORT}", f"localhost:{PORT}")
 
-    def send(self, code, body, ctype="application/json; charset=utf-8"):
+    def send(self, code, body, ctype="application/json; charset=utf-8", cookie=None):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        if cookie is not None:      # oturum çerezi: JavaScript okuyamaz, başka siteden gelen isteklere eklenmez
+            self.send_header("Set-Cookie", f"gozcu_s{PORT}={cookie}; Path=/; HttpOnly; SameSite=Strict"
+                                           + ("" if cookie else "; Max-Age=0"))
         self.end_headers()
         self.wfile.write(body)
 
-    def send_json(self, obj, code=200):
-        self.send(code, json.dumps(obj, default=str, ensure_ascii=False).encode("utf-8"))
+    def send_json(self, obj, code=200, cookie=None):
+        self.send(code, json.dumps(obj, default=str, ensure_ascii=False).encode("utf-8"), cookie=cookie)
+
+    def sid(self):
+        name = f"gozcu_s{PORT}"
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == name:
+                return v
+        return ""
+
+    def origin_ok(self):
+        o = self.headers.get("Origin")
+        return not o or o in (f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}")
+
+    def locked(self):
+        """PIN açık ve bu isteğin geçerli oturumu yoksa 401 gönderir. Denetim yalnızca burada, sunucuda yapılır."""
+        if AUTH.check(self.sid()):
+            return False
+        self.send_json({"ok": False, "locked": True, "error": "Panel kilitli: PIN gerekli"}, 401)
+        return True
+
+    def auth_post(self, path, body):
+        """/api/auth/* istekleri (oturum çerezine erişmeleri gerektiği için burada işlenir)."""
+        sid = self.sid()
+        if path == "/api/auth/login":
+            # Özel başlık + Origin denetimi: başka bir site arka planda PIN denemesi yapamaz
+            if self.headers.get("X-Gozcu") != "1" or not self.origin_ok():
+                return self.send(403, b"forbidden", "text/plain")
+            new, err = AUTH.login(body.get("pin"))
+            if new:
+                MON.add_event("action", "info", "Panel kilidi PIN ile açıldı")
+                return self.send_json({"ok": True}, cookie=new)
+            if AUTH.wait_secs():
+                MON.add_alert_cool(("pin", "fail"), 300, "high",
+                                   f"Panel PIN'i art arda yanlış girildi; giriş {AUTH.wait_secs()} saniye kilitlendi", name="PIN")
+            return self.send_json({"ok": False, "error": err, "wait": AUTH.wait_secs()})
+        if self.headers.get("X-Token") != TOKEN or not self.origin_ok():
+            return self.send(403, b"forbidden", "text/plain")
+        if path == "/api/auth/set":
+            was = AUTH.enabled
+            if was and not AUTH.check(sid):
+                return self.send_json({"ok": False, "locked": True, "error": "Panel kilitli: PIN gerekli"}, 401)
+            ok, err, new = AUTH.set_pin(body.get("new"), body.get("current"), body.get("idle_min"), sid,
+                                        remove=bool(body.get("remove")))
+            if not ok:
+                return self.send_json({"ok": False, "error": err, "wait": AUTH.wait_secs()})
+            MON.add_event("action", "warn", "Panel PIN'i " + ("kaldırıldı" if not AUTH.enabled else
+                                                              "değiştirildi" if was else "açıldı"))
+            return self.send_json({"ok": True, **AUTH.status(new)}, cookie=new or "")
+        if self.locked():
+            return None
+        if path == "/api/auth/lock":
+            AUTH.logout(sid)
+            MON.add_event("action", "info", "Panel kilitlendi")
+            return self.send_json({"ok": True}, cookie="")
+        if path == "/api/auth/touch":
+            return self.send_json({"ok": AUTH.touch(sid)})
+        return self.send(404, b"not found", "text/plain")
 
     def do_GET(self):
         if not self.host_ok():
             return self.send(403, b"forbidden", "text/plain")
         u = urlparse(self.path)
         if u.path in ("/", "/index.html"):
+            if not AUTH.check(self.sid()):      # kilitliyken panelin sayfası hiç gönderilmez
+                page = LOCK_HTML.replace("__WAIT__", str(AUTH.wait_secs()))
+                return self.send(200, page.encode("utf-8"), "text/html; charset=utf-8")
             with open(os.path.join(RES_DIR, "index.html"), "rb") as f:
                 html = f.read().replace(b"__SYSDASH_TOKEN__", TOKEN.encode())
             return self.send(200, html, "text/html; charset=utf-8")
@@ -4256,9 +4331,15 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200, f.read(), "image/x-icon")
             except OSError:
                 return self.send(404, b"not found", "text/plain")
+        if u.path == "/api/ping":
+            return self.send_json({"app": "gozcu"})
+        if u.path == "/api/auth":
+            return self.send_json(AUTH.status(self.sid()))
         fn = GET_ROUTES.get(u.path)
         if not fn:
             return self.send(404, b"not found", "text/plain")
+        if self.locked():
+            return
         try:
             self.send_json(fn(parse_qs(u.query)))
         except Exception as e:
@@ -4269,9 +4350,19 @@ class Handler(BaseHTTPRequestHandler):
         # govdeyi her durumda oku; okunmazsa keep-alive baglantidaki sonraki istek bozulur
         n = min(int(self.headers.get("Content-Length", 0) or 0), 1024 * 1024)
         raw = self.rfile.read(n) if n else b""
-        if not self.host_ok() or self.headers.get("X-Token") != TOKEN:
+        if not self.host_ok():
             return self.send(403, b"forbidden", "text/plain")
         u = urlparse(self.path)
+        if u.path.startswith("/api/auth/"):
+            try:
+                body = json.loads(raw or b"{}")
+            except ValueError:
+                return self.send(400, b"bad request", "text/plain")
+            return self.auth_post(u.path, body if isinstance(body, dict) else {})
+        if self.locked():
+            return
+        if self.headers.get("X-Token") != TOKEN:
+            return self.send(403, b"forbidden", "text/plain")
         fn = POST_ROUTES.get(u.path)
         if not fn:
             return self.send(404, b"not found", "text/plain")
@@ -4316,6 +4407,13 @@ def main():
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
+    if "--reset-pin" in sys.argv:      # unutulan PIN: yönetici komut satırından  Gozcu.exe --reset-pin
+        try:
+            AUTH.reset()
+            print("Panel PIN'i kaldırıldı. Çalışan Gözcü varsa yeniden başlatın.")
+        except OSError as e:
+            print(f"PIN kaldırılamadı ({e}). Yönetici olarak çalıştırın.")
+        return
     no_browser = "--no-browser" in sys.argv
     wait = "--wait-port" in sys.argv
     if not wait and "--port" not in sys.argv:

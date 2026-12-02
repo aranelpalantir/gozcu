@@ -240,6 +240,8 @@ kbd{font:11px var(--mono);background:var(--panel2);border:1px solid var(--border
       <button id="elevate" class="sm" style="display:none">Yönetici olarak yeniden başlat</button>
       <button id="autostart" class="sm" title="Windows oturumu açılınca Gözcü'yü arka planda başlat">⏻ Açılışta başlat: …</button>
       <button id="setbtn" class="sm" title="Uyarı eşikleri ve güncelleme denetimi">⚙ Ayarlar</button>
+      <button id="pinbtn" class="sm" title="Paneli PIN ile kilitle">🔒 PIN: …</button>
+      <button id="lockbtn" class="sm" style="display:none" title="Paneli şimdi kilitle; yeniden açmak için PIN gerekir">Şimdi kilitle</button>
       <button id="quitbtn" class="sm" title="Gözcü'yü tamamen kapat (arka planda çalışıyorsa buradan kapatılır)">Gözcü'yü kapat</button>
       <div id="uptime"></div>
       <div id="verline"></div>
@@ -535,9 +537,12 @@ let TOKEN = "__SYSDASH_TOKEN__";
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const api = async p => { const r = await fetch(p); return r.json(); };
+let _relock=false;
+function relock(){ if(_relock) return; _relock=true; location.reload(); }
+const api = async p => { const r = await fetch(p); if(r.status===401){ relock(); throw new Error("kilitli"); } return r.json(); };
 const post = async (p, b, retry=true) => {
   const r = await fetch(p, {method:"POST", headers:{"Content-Type":"application/json","X-Token":TOKEN}, body:JSON.stringify(b||{})});
+  if(r.status===401){ relock(); return {ok:false, error:"Panel kilitli"}; }
   if(r.status===403 && retry){ TOKEN = (await api("/api/token")).token; return post(p, b, false); } // sunucu yeniden başladıysa
   try { return await r.json(); } catch(e){ return {ok:false, error:"Sunucu hatası ("+r.status+")"}; }
 };
@@ -651,6 +656,34 @@ $("#setbtn").onclick = async()=>{
   const fixed=F.filter(([k])=>body[k]!=null && +x.values[k]!==+body[k]).map(([k,l])=>`${l.split(" (")[0]}: ${x.values[k]}`);
   toast(fixed.length?"Kaydedildi — izin verilen aralığa çekilenler: "+fixed.join(", "):"Ayarlar kaydedildi"); loadVer();
 };
+/* ---------- PIN ile panel kilidi (denetim sunucudadır; burası yalnızca ayar ve kilitle düğmesi) ---------- */
+let AUTHS=null, _lastAct=Date.now(), _lastTouch=0;
+async function loadAuth(){ try{ AUTHS=await api("/api/auth"); }catch(e){ return; }
+  $("#pinbtn").innerHTML = AUTHS.enabled ? '<span class="ok">●</span> PIN: Açık' : "🔒 PIN: Kapalı";
+  $("#pinbtn").title = AUTHS.enabled ? `Panel PIN ile korunuyor; ${AUTHS.idle_min} dk işlem yapılmazsa kilitlenir` : "Paneli PIN ile kilitle";
+  $("#lockbtn").style.display = AUTHS.enabled ? "" : "none"; }
+$("#lockbtn").onclick = async()=>{ await post("/api/auth/lock",{}); location.reload(); };
+$("#pinbtn").onclick = async()=>{
+  if(!AUTHS) await loadAuth(); const on=AUTHS&&AUTHS.enabled;
+  const note = AUTHS.protected ? "PIN özeti yalnızca yöneticilerin erişebildiği bir klasörde saklanır."
+    : "Not: Gözcü yönetici olarak çalışmadığı için PIN özeti kendi veri klasörünüzde durur; aynı kullanıcıyla çalışan bir program bu dosyayı silebilir. Tam koruma için Gozcu.exe'yi yönetici olarak çalıştırıp PIN'i orada kurun.";
+  const fld=(k,l,ph)=>`<label class="mdl-lb">${l}<input class="mdl-in" data-k="${k}" type="password" autocomplete="new-password" maxlength="64" placeholder="${ph||""}"></label>`;
+  const r=await uiAsk({title:"Panel PIN'i",ok:"Kaydet",inputs:[],
+    text:(on?"Panel PIN ile korunuyor.":"PIN açıldığında panel, tüm veriler ve tüm eylemler PIN girilmeden kullanılamaz. Denetim Gözcü'nün kendisinde yapılır; tarayıcıdan atlatılamaz.")+"\n\n"+note+"\n\nPIN'i unutursanız: yönetici komut satırında  Gozcu.exe --reset-pin",
+    html:(on?fld("current","Geçerli PIN",""):"")+fld("new",on?"Yeni PIN (değiştirmeyecekseniz boş bırakın)":`Yeni PIN (en az ${AUTHS.min_len} karakter; harf de olabilir)`,"")+fld("again","Yeni PIN (yeniden)","")+
+      `<label class="mdl-lb">İşlem yapılmazsa kilitle (dakika)<input class="mdl-in" data-k="idle_min" type="number" min="1" max="720" value="${AUTHS.idle_min}"></label>`,
+    choices:on?[{label:"PIN açık kalsın",value:"keep"},{label:"PIN'i kaldır",value:"remove"}]:null,choice:"keep"});
+  if(r===null) return;
+  if((r.new||r.again) && r.new!==r.again){ toast("Yeni PIN iki kutuda aynı değil",1); return; }
+  if(!on && !r.new){ toast("Yeni PIN yazın",1); return; }
+  const x=await post("/api/auth/set",{current:r.current||"",new:r.new||"",idle_min:+r.idle_min||undefined,remove:r.choice==="remove"});
+  if(!x.ok){ toast(x.error||"Kaydedilemedi",1); return; }
+  toast(x.enabled ? (on?(r.new?"PIN değiştirildi":"PIN ayarı kaydedildi"):"PIN açıldı — panel artık PIN ile korunuyor") : "PIN kaldırıldı"); loadAuth();
+};
+// Boşta kalma: yalnızca gerçek kullanıcı etkinliği oturumu uzatır (arka plandaki yenilemeler uzatmaz)
+["mousemove","keydown","click","wheel","touchstart"].forEach(ev=>document.addEventListener(ev,()=>{ _lastAct=Date.now(); },{passive:true,capture:true}));
+setInterval(()=>{ if(AUTHS&&AUTHS.enabled && _lastAct>_lastTouch && Date.now()-_lastTouch>20000){ _lastTouch=Date.now(); post("/api/auth/touch",{}); } },5000);
+loadAuth();
 let GEOI=null, GEOPOLL=null;
 async function loadGeo(){ const el=$("#geobox"); if(!el) return; try{ GEOI=await api("/api/geo"); }catch(e){ return; }
   const g=GEOI, run=g.dl.state==="run";

@@ -67,6 +67,12 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
   **indir ve kur** çıkar: onaylarsanız yeni `Gozcu.exe` GitHub sürümünden indirilir, sürümdeki SHA-256 özetiyle karşılaştırılır, çalışan dosyanın yerine konur
   ve Gözcü aynı portta, aynı yetkiyle yeniden başlar (eski dosya bir sonraki açılışa kadar `Gozcu.exe.old` olarak kalır). Exe'nin bulunduğu klasöre
   yazılamıyorsa Gözcü'yü yönetici olarak çalıştırın. Exe imzasız olduğundan özet denetimi yalnızca indirmenin bozulmadığını gösterir.
+- **PIN ile panel kilidi** (sol alttaki 🔒 PIN): açıldığında panel, tüm veriler ve tüm eylemler PIN girilmeden kullanılamaz. Denetim tarayıcıda değil
+  Gözcü'nün kendisinde yapılır: kilitliyken panelin sayfası bile gönderilmez, bu yüzden tarayıcının geliştirici araçlarıyla (F12) atlatılamaz.
+  PIN'in kendisi değil tuzlanmış özeti saklanır; oturum çerezi JavaScript'ten okunamaz; belirlediğiniz süre işlem yapılmazsa panel kendiliğinden kilitlenir;
+  yanlış denemelerde bekleme süresi katlanarak artar ve yüksek öncelikli uyarı üretilir. PIN açıkken tepsi simgesinden doğrudan kapatılamaz.
+  Yönetici olarak çalışan `Gozcu.exe` özeti yalnızca yöneticilerin erişebildiği `%ProgramData%\Gozcu` klasöründe tutar. Unutursanız yönetici
+  komut satırında `Gozcu.exe --reset-pin`. Sınır: yönetici yetkisiyle çalışan bir program Gözcü'yü yine sonlandırabilir.
 - **Sistem tepsisi simgesi**: Gözcü çalışırken saatin yanında simgesi durur. Sol tık paneli açar, üzerine gelince aktif uyarı sayısı görünür,
   sağ tık menüsünde *Paneli aç* ve *Gözcü'yü kapat* vardır. `--no-tray` argümanı ya da `GOZCU_NO_TRAY` ortam değişkeniyle kapatılır.
 - **Kalıcılık izleme**: yeni bir başlangıç öğesi, Microsoft dışı zamanlanmış görev ya da servis eklendiğinde (ya da komutu değiştiğinde) kendiliğinden uyarı verir;
@@ -147,7 +153,7 @@ Panel normal kullanıcıyla da çalışır; sol alttaki **“Yönetici olarak ye
 
 ## Yerel veri dosyaları (depoya girmez)
 
-`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json`, `thermal.jsonl`, `thermal_state.json`, `reshist.jsonl`, `settings.json`, `persist_snapshot.json` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
+`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json`, `thermal.jsonl`, `thermal_state.json`, `reshist.jsonl`, `settings.json`, `persist_snapshot.json`, `pin.json` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
 Hepsi yalnızca bu bilgisayarda durur. İndirdiğiniz IP veritabanları için `geodata/README.md`'ye bakın.
 
 ## Geliştirme ve testler

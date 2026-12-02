@@ -6,6 +6,9 @@ Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürü
 
 ### Yeni
 
+- **PIN ile panel kilidi:** isteğe bağlı. Açıldığında panel, veriler ve eylemler PIN girilmeden kullanılamaz; denetim Gözcü'nün kendisinde yapıldığı için
+  tarayıcının geliştirici araçlarıyla atlatılamaz. Belirlenen süre işlem yapılmazsa panel kendiliğinden kilitlenir, yanlış denemelerde bekleme süresi artar.
+  Unutulan PIN yönetici komut satırından `Gozcu.exe --reset-pin` ile kaldırılır.
 - **Sistem tepsisi simgesi:** sol tık paneli açar, üzerine gelince aktif uyarı sayısı görünür, sağ tık menüsünden Gözcü kapatılabilir.
 - **Kalıcılık izleme:** yeni bir başlangıç öğesi, zamanlanmış görev ya da servis eklendiğinde veya komutu değiştiğinde kendiliğinden uyarı verir;
   Gözcü kapalıyken yapılan değişiklikler bir sonraki açılışta bildirilir. Güncellemeler (yalnızca sürüm numarası değişenler) ve tek seferlik kurulum kayıtları uyarı üretmez.

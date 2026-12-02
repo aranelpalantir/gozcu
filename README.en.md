@@ -30,6 +30,9 @@ Country/ASN lookups use an offline database, so lookups never leave your machine
 - **Heat & power:** every 20 s, the CPU's actual performance, frequency, the firmware **performance limit** (a *static* low limit — power profile/BIOS — is told apart from *real throttling* below its usual value and from slowdowns under load; only the latter alert), ACPI temperature (when the machine reports it) and battery state, read from
   Windows performance counters (no admin needed). Samples are fsync'ed to `thermal.jsonl` (7 days) so the state right before a **sudden shutdown** survives it; unexpected shutdowns
   (Kernel-Power 41, last 14 days) are listed with the last sample taken before each one, and raise a high-priority alert on the next start. Many laptops do not report a real CPU temperature; the card says so.
+- **PIN lock:** optional; when set, the dashboard, all data and all actions require the PIN. It is enforced by the server, not the page: while locked not even
+  the dashboard page is served, so browser dev tools cannot bypass it. Only a salted hash is stored, the session cookie is HttpOnly, the panel re-locks after
+  a configurable idle time, and wrong attempts are throttled with growing delays. Forgotten PIN: `Gozcu.exe --reset-pin` from an elevated prompt.
 - **Tray icon:** left-click opens the dashboard, the tooltip shows the number of active alerts, right-click offers *open* and *quit*
   (disable with `--no-tray` or the `GOZCU_NO_TRAY` environment variable).
 - **Persistence watch:** a new startup item, non-Microsoft scheduled task or service (or a changed command) raises an alert on its own, including changes made

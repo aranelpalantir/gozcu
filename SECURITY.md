@@ -15,7 +15,10 @@ Only the latest commit on `main` / the latest release.
 ## Threat model (what the tool does and does not defend)
 
 - The web UI listens on `127.0.0.1` only, validates the `Host` header and requires a per-run random token for every state-changing request. It is **not** meant to be exposed to a network or reverse-proxied.
-- Anything running as your user can reach `127.0.0.1`; the tool does not protect itself against malware already running on the same machine.
+- Anything running as your user can reach `127.0.0.1`. Without a PIN the tool does not protect itself against software already running on the same machine.
+  With the optional **PIN lock** every request (data and actions) needs a session obtained with the PIN; the check is done server-side, the session cookie
+  is `HttpOnly` + `SameSite=Strict`, and attempts are throttled. An elevated `Gozcu.exe` keeps the PIN hash in a folder only administrators can access.
+  The PIN does not stop software that already has administrator rights (it can terminate the process), and a short numeric PIN is only as strong as its length.
 - Actions that change the system (firewall rules, process termination, scheduled task) require the dashboard to be started as administrator.
 - Telegram bot tokens are encrypted with Windows DPAPI (current Windows account only) and are never sent back to the browser.
 

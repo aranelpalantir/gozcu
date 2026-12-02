@@ -84,9 +84,10 @@ class Tray(threading.Thread):
     quit_fn()   -> Gözcü'yü kapat (onay sorulmaz; menü maddesinin kendisi açık bir istektir)
     """
 
-    def __init__(self, icon_path, tip_fn, open_fn, quit_fn):
+    def __init__(self, icon_path, tip_fn, open_fn, quit_fn, quit_label_fn=None):
         super().__init__(daemon=True)
         self.icon_path, self.tip_fn, self.open_fn, self.quit_fn = icon_path, tip_fn, open_fn, quit_fn
+        self.quit_label_fn = quit_label_fn or (lambda: "Gözcü'yü kapat")
         self.hwnd = None
         self.ok = False                  # simge tepsiye eklendi mi
         self.status = "başlatılmadı"
@@ -122,7 +123,11 @@ class Tray(threading.Thread):
         u.AppendMenuW(m, MF_STRING | MF_GRAYED, 0, self._tip or "Gözcü")
         u.AppendMenuW(m, MF_SEPARATOR, 0, None)
         u.AppendMenuW(m, MF_STRING, CMD_OPEN, "Paneli aç")
-        u.AppendMenuW(m, MF_STRING, CMD_QUIT, "Gözcü'yü kapat")
+        try:
+            label = str(self.quit_label_fn())
+        except Exception:
+            label = "Gözcü'yü kapat"
+        u.AppendMenuW(m, MF_STRING, CMD_QUIT, label)
         pt = wintypes.POINT()
         u.GetCursorPos(ctypes.byref(pt))
         u.SetForegroundWindow(self.hwnd)          # menü dışına tıklayınca kapanması için gerekli

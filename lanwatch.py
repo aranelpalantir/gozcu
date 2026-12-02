@@ -1,0 +1,633 @@
+"""
+Gözcü - yerel ağ: cihaz envanteri, üretici adı, ağ geçidi taklidi (ARP zehirlenmesi), yönlendiricide UPnP ile
+internete açılmış portlar, ağ taraması, bir cihazın açık portları ve Wi-Fi güvenliği.
+
+Ne kendiliğinden, ne elle çalışır:
+  - kendiliğinden (pasif ya da yalnızca yönlendiriciyle konuşur): ARP tablosunu okuma, envanter, ağ geçidi denetimi,
+    UPnP port listesi (yönlendiriciye sorulur), Wi-Fi şifreleme türü;
+  - yalnızca kullanıcı düğmeye basınca: alt ağı tarama (her adrese ARP isteği) ve bir cihazın portlarına bakma.
+    İkisi de yalnızca özel ağ adreslerinde çalışır ve Windows'un "Ortak" saydığı ağlarda (kafe, otel...) reddedilir.
+İnternetteki adreslere tarama yoktur.
+"""
+import csv
+import ctypes
+import ipaddress
+import json
+import os
+import re
+import socket
+import struct
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+
+# ---------------------------------------------------------------------------
+# MAC adresleri ve üretici (IEEE OUI listesi, çevrimdışı)
+# ---------------------------------------------------------------------------
+OUI_URL = "https://standards-oui.ieee.org/oui/oui.csv"
+OUI_FILE = "oui.csv"
+OUI_MAX_BYTES = 30 * 1024 * 1024
+VIRTUAL_NIC = ("vethernet", "virtualbox", "vmware", "hyper-v", "loopback", "tailscale", "wsl", "docker", "bluetooth")
+
+
+def norm_mac(mac):
+    """'aa:bb:cc:dd:ee:ff' / 'AA-BB-...' -> 'AA-BB-CC-DD-EE-FF'; geçersizse ''."""
+    h = re.sub(r"[^0-9A-Fa-f]", "", str(mac or ""))
+    if len(h) != 12:
+        return ""
+    return "-".join(h[i:i + 2] for i in range(0, 12, 2)).upper()
+
+
+def is_random_mac(mac):
+    """Yerel yönetilen (rastgele / özel) MAC: telefonların Wi-Fi gizlilik özelliği."""
+    m = norm_mac(mac)
+    return bool(m) and bool(int(m[:2], 16) & 2)
+
+
+def is_unicast(mac):
+    m = norm_mac(mac)
+    return bool(m) and not int(m[:2], 16) & 1 and m not in ("00-00-00-00-00-00", "FF-FF-FF-FF-FF-FF")
+
+
+class Oui:
+    def __init__(self, folders):
+        self.folders = [folders] if isinstance(folders, str) else list(folders)
+        self.folder = self.folders[0]
+        self.table = {}
+        self.ready = False
+        self.status = "yüklenmedi"
+        self.source = ""
+
+    def path(self):
+        for d in self.folders:
+            p = os.path.join(d, OUI_FILE)
+            if os.path.isfile(p):
+                return p
+        return ""
+
+    def load(self):
+        p = self.path()
+        if not p:
+            self.status = "üretici listesi yok"
+            return False
+        try:
+            with open(p, "r", encoding="utf-8", errors="replace", newline="") as f:
+                self.table = parse_oui_csv(f)
+            self.ready, self.status = bool(self.table), ("ok" if self.table else "liste boş")
+            self.source = f"{os.path.basename(p)} ({len(self.table)} kayıt, {time.strftime('%d.%m.%Y', time.localtime(os.path.getmtime(p)))})"
+        except OSError as e:
+            self.status = f"okunamadı: {e}"
+        return self.ready
+
+    def vendor(self, mac):
+        m = norm_mac(mac)
+        if not m:
+            return ""
+        if is_random_mac(m):
+            return ""
+        return self.table.get(m.replace("-", "")[:6], "")
+
+
+def parse_oui_csv(f):
+    """IEEE oui.csv: Registry,Assignment,Organization Name,Organization Address -> {'A1B2C3': 'Ad'}"""
+    out = {}
+    for row in csv.reader(f):
+        if len(row) >= 3 and len(row[1]) == 6 and re.fullmatch(r"[0-9A-Fa-f]{6}", row[1]):
+            out[row[1].upper()] = " ".join(row[2].split())[:80]
+    return out
+
+
+def download_oui(folder, opener=None, timeout=60):
+    """IEEE üretici listesini indirir (yalnızca kullanıcı isteyince). -> kayıt sayısı; hata -> RuntimeError."""
+    opener = opener or urllib.request.urlopen
+    os.makedirs(folder, exist_ok=True)
+    dest = os.path.join(folder, OUI_FILE)
+    tmp = dest + ".tmp"
+    try:
+        req = urllib.request.Request(OUI_URL, headers={"User-Agent": "Gozcu"})
+        size = 0
+        with opener(req, timeout=timeout) as r, open(tmp, "wb") as f:
+            while True:
+                chunk = r.read(256 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > OUI_MAX_BYTES:
+                    raise RuntimeError("dosya beklenenden çok büyük")
+                f.write(chunk)
+        with open(tmp, "r", encoding="utf-8", errors="replace", newline="") as f:
+            n = len(parse_oui_csv(f))
+        if n < 1000:
+            raise RuntimeError("indirilen dosya üretici listesine benzemiyor")
+        os.replace(tmp, dest)
+        return n
+    except RuntimeError:
+        raise
+    except Exception as e:
+        raise RuntimeError(f"indirilemedi: {getattr(e, 'reason', None) or e}")
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+# ---------------------------------------------------------------------------
+# Cihaz envanteri ve ağ geçidi geçmişi (kalıcı)
+# ---------------------------------------------------------------------------
+class Inventory:
+    """lan_devices.json: {"devices": {mac: {...}}, "gateways": {"ağ|ip": [mac, ...]}, "upnp": [...], "seeded": bool}"""
+
+    def __init__(self, path, clock=time.time):
+        self.path, self.clock = path, clock
+        self.lock = threading.Lock()
+        self.devices, self.gateways, self.upnp, self.seeded, self.trusted = {}, {}, None, False, set()
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            self.devices = {norm_mac(k): v for k, v in (d.get("devices") or {}).items() if norm_mac(k) and isinstance(v, dict)}
+            self.gateways = {k: [norm_mac(m) for m in v if norm_mac(m)] for k, v in (d.get("gateways") or {}).items() if isinstance(v, list)}
+            self.upnp = d.get("upnp") if isinstance(d.get("upnp"), list) else None
+            self.seeded = bool(d.get("seeded"))
+            self.trusted = {str(x) for x in d.get("trusted") or [] if isinstance(x, str)}
+        except (OSError, ValueError, AttributeError, TypeError):
+            pass
+
+    def save(self):
+        with self.lock:
+            data = {"devices": self.devices, "gateways": self.gateways, "upnp": self.upnp, "seeded": self.seeded,
+                    "trusted": sorted(self.trusted)}
+        tmp = self.path + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False)
+            os.replace(tmp, self.path)
+        except OSError:
+            pass
+
+    def observe(self, seen, now=None):
+        """seen: [{"mac", "ip", "nic"}]. Envanteri günceller; daha önce hiç görülmemiş MAC'leri döndürür."""
+        now = now or self.clock()
+        new = []
+        with self.lock:
+            for s in seen:
+                mac = norm_mac(s.get("mac"))
+                ip = str(s.get("ip") or "")
+                if not mac or not is_unicast(mac) or not ip:
+                    continue
+                d = self.devices.get(mac)
+                if d is None:
+                    d = self.devices[mac] = {"mac": mac, "first": now, "label": "", "known": False, "ips": []}
+                    new.append(mac)
+                d["last"], d["ip"], d["nic"] = now, ip, str(s.get("nic") or "")
+                if ip not in d["ips"]:
+                    d["ips"] = (d["ips"] + [ip])[-5:]
+            if len(self.devices) > 2000:       # çok kalabalık / rastgele MAC'li ağlar: en eskileri at
+                for mac in sorted(self.devices, key=lambda m: self.devices[m].get("last", 0))[:500]:
+                    if not self.devices[mac].get("known") and not self.devices[mac].get("label"):
+                        del self.devices[mac]
+        return new
+
+    def set_meta(self, mac, label=None, known=None):
+        mac = norm_mac(mac)
+        with self.lock:
+            d = self.devices.get(mac)
+            if d is None:
+                return False
+            if label is not None:
+                d["label"] = " ".join(str(label).split())[:60]
+            if known is not None:
+                d["known"] = bool(known)
+        self.save()
+        return True
+
+    def set_trust(self, key, trust):
+        """key: "ağ adı|yönlendirici MAC". Aynı adlı başka bir ağ (farklı yönlendirici) bu onayı devralmaz."""
+        with self.lock:
+            (self.trusted.add if trust else self.trusted.discard)(key)
+        self.save()
+
+    def forget(self, mac):
+        with self.lock:
+            ok = self.devices.pop(norm_mac(mac), None) is not None
+        if ok:
+            self.save()
+        return ok
+
+
+def check_gateways(inv, gateways, arp, network_of):
+    """Ağ geçidi taklidi (ARP zehirlenmesi) belirtileri.
+    gateways: [{"ip", "nic"}]   arp: [{"ip", "mac", "nic"}]   network_of(nic) -> ağın adı (ör. Wi-Fi adı)
+    -> [(anahtar, düzey, ileti)]; envanterdeki ağ geçidi geçmişini günceller.
+
+    Geçmiş listesinin ilk öğesi bu ağda ilk görülen (asıl) yönlendiricidir; son öğesi en son görülen MAC'tir.
+    En son görülenden farklı ve asıl yönlendirici olmayan bir MAC'e geçiş uyarı üretir: böylece aynı saldırgan
+    geri geldiğinde de uyarılır, ama asıl yönlendiriciye geri dönüş uyarı üretmez."""
+    out = []
+    by_ip = {}
+    for a in arp:
+        by_ip.setdefault((a.get("nic"), a.get("ip")), norm_mac(a.get("mac")))
+    dirty = False
+    for g in gateways:
+        ip, nic = g.get("ip"), g.get("nic")
+        mac = by_ip.get((nic, ip))
+        if not mac or not is_unicast(mac):
+            continue
+        net = network_of(nic) or nic or "?"
+        key = f"{net}|{ip}"
+        with inv.lock:
+            hist = inv.gateways.setdefault(key, [])
+            prev = hist[-1] if hist else None
+            base = hist[0] if hist else mac
+            if prev != mac:
+                if not hist:
+                    hist.append(mac)                    # bu ağda ilk görülen: asıl yönlendirici
+                else:
+                    if mac in hist[1:]:                 # yalnızca sonraki kayıtlardan çıkar; asıl yönlendirici (0) kalır
+                        del hist[1 + hist[1:].index(mac)]
+                    hist.append(mac)                    # en son görülen olarak sona ekle
+                    hist[1:] = hist[1:][-5:]            # asıl yönlendirici + son 5 geçiş
+                dirty = True
+        if prev is not None and prev != mac and mac != base:
+            out.append((("arp", "gwmac", key, mac), "high",
+                        f"Ağ geçidinin MAC adresi değişti ({net}, {ip}): {prev} → {mac}. Aynı ağdaki bir cihaz kendini "
+                        f"yönlendirici gibi tanıtıyor olabilir (ARP zehirlenmesi; trafiğiniz onun üzerinden geçer). "
+                        f"Yönlendiriciyi yeni değiştirdiyseniz bu uyarıyı yok sayabilirsiniz."))
+        others = sorted(a.get("ip") for a in arp if a.get("nic") == nic and norm_mac(a.get("mac")) == mac and a.get("ip") != ip)
+        if others:
+            out.append((("arp", "gwdup", key, mac, others[0]), "warn",
+                        f"Ağ geçidinin MAC adresi ({mac}) aynı ağda başka bir adreste de görünüyor: {', '.join(others[:3])} ({net}). "
+                        f"Bu, ARP zehirlenmesinin tipik belirtisidir; ama bazı yönlendiriciler birden çok adres kullanır."))
+    if dirty:
+        inv.save()
+    return out
+
+
+# ---------------------------------------------------------------------------
+# UPnP: yönlendiricide internete açılmış portlar
+# ---------------------------------------------------------------------------
+SSDP_ADDR = ("239.255.255.250", 1900)
+IGD_ST = "urn:schemas-upnp-org:device:InternetGatewayDevice:1"
+WAN_SERVICES = ("urn:schemas-upnp-org:service:WANIPConnection:2", "urn:schemas-upnp-org:service:WANIPConnection:1",
+                "urn:schemas-upnp-org:service:WANPPPConnection:1")
+UPNP_MAX_ENTRIES = 128
+
+
+def _is_lan(ip):
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return a.version == 4 and a.is_private and not a.is_loopback and not a.is_link_local
+
+
+def ssdp_discover(timeout=2.5, sock_factory=None):
+    """Yerel ağdaki internet ağ geçidi cihazlarını (UPnP IGD) bulur. -> [(cevap veren ip, LOCATION adresi)]"""
+    msg = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\n"
+           f"ST: {IGD_ST}\r\n\r\n").encode()
+    s = (sock_factory or (lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)))()
+    found = {}
+    try:
+        s.settimeout(0.5)
+        s.sendto(msg, SSDP_ADDR)
+        end = time.time() + timeout
+        while time.time() < end:
+            try:
+                data, (ip, _) = s.recvfrom(4096)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            loc = ""
+            for line in data.decode("utf-8", "replace").split("\r\n"):
+                k, _, v = line.partition(":")
+                if k.strip().lower() == "location":
+                    loc = v.strip()
+            if loc and _is_lan(ip):
+                found.setdefault(ip, loc)
+    finally:
+        s.close()
+    return list(found.items())
+
+
+def _local(tag):
+    return tag.rsplit("}", 1)[-1]
+
+
+def find_wan_control(xml_bytes, location):
+    """Cihaz açıklamasından WAN bağlantı hizmetinin (serviceType, controlURL) değerini bulur."""
+    root = ET.fromstring(xml_bytes)
+    base = location
+    for el in root.iter():
+        if _local(el.tag) == "URLBase" and (el.text or "").strip():
+            base = el.text.strip()
+    for want in WAN_SERVICES:
+        for svc in root.iter():
+            if _local(svc.tag) != "service":
+                continue
+            st = ctl = ""
+            for ch in svc:
+                if _local(ch.tag) == "serviceType":
+                    st = (ch.text or "").strip()
+                elif _local(ch.tag) == "controlURL":
+                    ctl = (ch.text or "").strip()
+            if st == want and ctl:
+                return st, urllib.parse.urljoin(base, ctl)
+    return None, None
+
+
+def parse_mapping(xml_bytes):
+    """GetGenericPortMappingEntry yanıtı -> sözlük (alan adları New... öneki olmadan, küçük harf)."""
+    root = ET.fromstring(xml_bytes)
+    out = {}
+    for el in root.iter():
+        n = _local(el.tag)
+        if n.startswith("New"):
+            out[n[3:].lower()] = (el.text or "").strip()
+    if not out.get("externalport"):
+        return None
+    return {"proto": out.get("protocol", "").upper(), "ext": int(out["externalport"]) if out["externalport"].isdigit() else 0,
+            "client": out.get("internalclient", ""), "port": int(out["internalport"]) if out.get("internalport", "").isdigit() else 0,
+            "desc": out.get("portmappingdescription", "")[:80], "enabled": out.get("enabled", "1") in ("1", "true"),
+            "remote": out.get("remotehost", ""), "lease": int(out["leaseduration"]) if out.get("leaseduration", "").isdigit() else 0}
+
+
+def _http(url, data=None, headers=None, opener=None, timeout=5, limit=256 * 1024):
+    req = urllib.request.Request(url, data=data, headers={"User-Agent": "Gozcu", **(headers or {})})
+    try:
+        with (opener or urllib.request.urlopen)(req, timeout=timeout) as r:
+            return r.read(limit)
+    except urllib.error.HTTPError as e:
+        return e.read(limit) if e.code == 500 else None       # SOAP hataları 500 ile gelir
+
+
+def upnp_mappings(discover=ssdp_discover, opener=None):
+    """-> {"router": ip, "mappings": [...], "error": ""}. Yalnızca yerel ağdaki yönlendiriciyle konuşur."""
+    found = discover()
+    if not found:
+        return {"router": "", "mappings": [], "error": "UPnP'li yönlendirici bulunamadı (UPnP kapalı olabilir; bu iyi bir şeydir)"}
+    errors = []
+    for ip, loc in found:
+        u = urllib.parse.urlparse(loc)
+        if u.scheme != "http" or u.hostname != ip:       # yalnızca cevap veren cihazın kendi adresine git
+            continue
+        try:
+            desc = _http(loc, opener=opener)
+            st, ctl = find_wan_control(desc or b"", loc)
+        except (ET.ParseError, OSError, ValueError) as e:
+            errors.append(f"{ip}: {e}")
+            continue
+        if not ctl or urllib.parse.urlparse(ctl).hostname != ip:
+            continue
+        maps = []
+        for i in range(UPNP_MAX_ENTRIES):
+            body = (f'<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
+                    f's:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>'
+                    f'<u:GetGenericPortMappingEntry xmlns:u="{st}"><NewPortMappingIndex>{i}</NewPortMappingIndex>'
+                    f'</u:GetGenericPortMappingEntry></s:Body></s:Envelope>').encode()
+            try:
+                resp = _http(ctl, data=body, opener=opener, headers={
+                    "Content-Type": 'text/xml; charset="utf-8"', "SOAPAction": f'"{st}#GetGenericPortMappingEntry"'})
+                m = parse_mapping(resp or b"")
+            except (ET.ParseError, OSError, ValueError):
+                m = None
+            if not m:
+                break
+            maps.append(m)
+        return {"router": ip, "mappings": maps, "error": ""}
+    return {"router": found[0][0], "mappings": [], "error": "; ".join(errors) or "Yönlendirici port listesini paylaşmıyor"}
+
+
+def mapping_key(m):
+    return f'{m.get("proto")}|{m.get("ext")}|{m.get("client")}|{m.get("port")}'
+
+
+# ---------------------------------------------------------------------------
+# Elle tetiklenen tarama: alt ağdaki cihazları bulma, bir cihazın portları
+# ---------------------------------------------------------------------------
+LAN_PORTS = {
+    21: ("FTP", "warn", "şifresiz dosya aktarımı"), 22: ("SSH", "", "uzaktan komut satırı"),
+    23: ("Telnet", "bad", "şifresiz uzaktan erişim; IoT botnetlerinin bir numaralı hedefi"),
+    2323: ("Telnet (alt.)", "bad", "IoT botnetlerinin taradığı ikinci Telnet portu"),
+    53: ("DNS", "", ""), 80: ("Web paneli", "", "şifresiz web arayüzü"), 443: ("Web paneli (HTTPS)", "", ""),
+    8080: ("Web (alt.)", "", ""), 8443: ("Web (alt., HTTPS)", "", ""),
+    139: ("NetBIOS", "warn", "eski Windows paylaşımı"), 445: ("SMB dosya paylaşımı", "warn", "paylaşımlar ağdaki herkese açık olabilir"),
+    554: ("RTSP (kamera akışı)", "warn", "kamera görüntüsü; parolasız bırakılmamalı"), 1883: ("MQTT", "warn", "akıllı ev mesajlaşması; çoğu zaman parolasızdır"),
+    3389: ("Uzak Masaüstü", "warn", "parola denemelerine açık"), 5900: ("VNC", "bad", "ekran paylaşımı; zayıf ya da hiç parola olmayabilir"),
+    515: ("Yazıcı (LPD)", "", ""), 631: ("Yazıcı (IPP)", "", ""), 9100: ("Yazıcı (doğrudan)", "", ""),
+    5000: ("UPnP / NAS", "", ""), 5001: ("NAS (HTTPS)", "", ""), 8008: ("Chromecast", "", ""), 8009: ("Chromecast", "", ""),
+    32400: ("Plex", "", ""), 62078: ("iPhone eşitleme", "", ""), 7547: ("TR-069 (yönetim)", "warn", "operatörün uzaktan yönetim portu; yerel ağdan da açık olmamalı"),
+}
+SWEEP_MAX_PREFIX = 22          # /22'den geniş alt ağlarda yalnızca kendi /24'ümüz taranır
+OWN_CATS = ("Private", "DomainAuthenticated")
+
+
+def scan_refusal(name, profile_of, trusted=lambda n: False):
+    """Bu arayüzün ağında tarama yapılabilir mi? -> '' ya da neden olmadığı.
+    İzin: Windows'un Özel / Etki alanı saydığı ağ ya da kullanıcının açıkça “Bu benim ağım” dediği ağ."""
+    cat = profile_of(name) or ""
+    if cat in OWN_CATS or trusted(name):
+        return ""
+    if cat == "Public":
+        return (f"{name}: Windows bu ağı “Ortak” olarak işaretlemiş (kafe, otel gibi). Kendi ağınızsa Ağ sayfasında "
+                f"ağ geçidinin yanındaki “Bu benim ağım” ile izin verin")
+    return f"{name}: Windows bu ağı tanımlamamış; burada tarama yapılmaz"
+
+
+def sweep_targets(ifaces, profile_of, trusted=lambda n: False):
+    """Taranabilir alt ağlar. ifaces: [(arayüz adı, ip, maske)]; profile_of(ad) -> 'Public'|'Private'|'DomainAuthenticated'|''
+    trusted(ad) -> kullanıcı bu ağı onayladı mı.  -> ([(arayüz, ip_network)], [neden atlandı])"""
+    nets, skipped = [], []
+    for name, ip, mask in ifaces:
+        low = (name or "").lower()
+        if any(v in low for v in VIRTUAL_NIC):
+            continue
+        try:
+            iface = ipaddress.ip_interface(f"{ip}/{mask}")
+        except ValueError:
+            continue
+        a = iface.ip
+        if a.version != 4 or not a.is_private or a.is_loopback or a.is_link_local or a in ipaddress.ip_network("100.64.0.0/10"):
+            continue
+        why = scan_refusal(name, profile_of, trusted)
+        if why:
+            skipped.append(why)
+            continue
+        net = iface.network
+        if net.prefixlen < SWEEP_MAX_PREFIX:
+            net = ipaddress.ip_network(f"{a}/24", strict=False)
+        if net.prefixlen > 30:
+            continue
+        nets.append((name, net))
+    return nets, skipped
+
+
+def _send_arp(ip):
+    """Windows iphlpapi SendARP: yönetici gerektirmez, yalnızca aynı alt ağda çalışır. -> MAC ya da ''"""
+    try:
+        dest = struct.unpack("<I", socket.inet_aton(ip))[0]
+        buf = (ctypes.c_ubyte * 8)()
+        ln = ctypes.c_ulong(6)
+        if ctypes.windll.iphlpapi.SendARP(dest, 0, buf, ctypes.byref(ln)) == 0 and ln.value == 6:
+            return "-".join(f"{b:02X}" for b in buf[:6])
+    except (OSError, AttributeError):
+        pass
+    return ""
+
+
+def sweep(nets, arp=None, workers=64, progress=None):
+    """Alt ağlardaki her adrese ARP isteği gönderir. -> [{"ip", "mac", "nic"}]"""
+    arp = arp or _send_arp
+    jobs = [(nic, str(h)) for nic, net in nets for h in net.hosts()]
+    found, done = [], [0]
+    lock = threading.Lock()
+
+    def one(job):
+        nic, ip = job
+        mac = arp(ip)
+        with lock:
+            done[0] += 1
+            if mac and is_unicast(mac):
+                found.append({"ip": ip, "mac": norm_mac(mac), "nic": nic})
+            if progress and done[0] % 16 == 0:
+                progress(done[0], len(jobs))
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        list(ex.map(one, jobs))
+    if progress:
+        progress(len(jobs), len(jobs))
+    return sorted(found, key=lambda d: ipaddress.ip_address(d["ip"]))
+
+
+def port_allowed(ip, ifaces, profile_of, trusted=lambda n: False):
+    """Bu adresin portlarına bakılabilir mi? -> '' ya da neden olmadığı.
+    Yalnızca kendi yerel alt ağlarından birindeki (taramaya izin verilen) ya da Tailscale (100.64/10) adresleri."""
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return "Geçersiz adres"
+    if a.version != 4:
+        return "Yalnızca IPv4 adresleri"
+    if a in ipaddress.ip_network("100.64.0.0/10"):
+        return ""
+    if not a.is_private or a.is_loopback or a.is_link_local:
+        return "Yalnızca yerel ağdaki cihazların portlarına bakılır; internetteki adresler taranmaz"
+    for name, lip, mask in ifaces:
+        try:
+            net = ipaddress.ip_interface(f"{lip}/{mask}").network
+        except ValueError:
+            continue
+        if a in net:
+            return scan_refusal(name, profile_of, trusted)
+    return "Bu adres bilgisayarınızın bağlı olduğu yerel ağlardan birinde değil"
+
+
+def port_check(ip, ports=None, timeout=0.8, workers=32, connect=None):
+    """TCP bağlantısı deneyerek açık portları bulur. -> [{"port", "name", "level", "why"}]"""
+    ports = sorted(ports or LAN_PORTS)
+
+    def default_connect(port):
+        try:
+            with socket.create_connection((ip, port), timeout=timeout):
+                return True
+        except OSError:
+            return False
+    connect = connect or default_connect
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        res = list(ex.map(connect, ports))
+    out = []
+    for port, ok in zip(ports, res):
+        if ok:
+            name, lvl, why = LAN_PORTS.get(port, (str(port), "", ""))
+            out.append({"port": port, "name": name, "level": lvl, "why": why})
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Wi-Fi güvenliği (wlanapi; dilden bağımsız)
+# ---------------------------------------------------------------------------
+AUTH = {1: "Açık (şifresiz)", 2: "Paylaşılan anahtar (WEP)", 3: "WPA-Kurumsal", 4: "WPA-Kişisel", 5: "WPA", 6: "WPA2-Kurumsal",
+        7: "WPA2-Kişisel", 8: "WPA3-Kurumsal (192)", 9: "WPA3-Kişisel", 10: "Geliştirilmiş Açık (OWE)", 11: "WPA3-Kurumsal"}
+CIPHER = {0: "yok", 1: "WEP-40", 2: "TKIP", 4: "AES (CCMP)", 5: "WEP-104", 6: "BIP", 8: "GCMP", 9: "GCMP-256", 0x100: "grup", 0x101: "WEP"}
+
+
+def wifi_verdict(auth, cipher):
+    """-> (düzey 'ok'|'warn'|'bad', açıklama)"""
+    if cipher in (1, 5, 0x101) or auth == 2:
+        return "bad", "WEP şifrelemesi dakikalar içinde kırılabilir; aynı ağdaki herkes trafiğinizi görebilir."
+    if auth == 1 and cipher == 0:
+        return "bad", "Ağ şifresiz: aynı ağdaki herkes şifrelenmemiş trafiğinizi görebilir. Hassas işler için VPN kullanın."
+    if auth == 10:
+        return "ok", "Şifresiz ağ ama bağlantı OWE ile şifreleniyor."
+    if auth in (3, 4, 5) or cipher == 2:
+        return "warn", "Eski WPA / TKIP kullanılıyor; yönlendiriciyi WPA2-AES ya da WPA3'e geçirin."
+    if auth in (6, 7, 8, 9, 11):
+        return "ok", "Güncel şifreleme."
+    return "warn", "Şifreleme türü tanınamadı."
+
+
+def wifi_status():
+    """Bağlı Wi-Fi ağlarının güvenliği. -> [{"iface", "ssid", "auth", "cipher", "level", "why"}] (Wi-Fi yoksa [])"""
+    import ctypes as C
+    from ctypes import wintypes as W
+
+    class SSID(C.Structure):
+        _fields_ = [("len", W.ULONG), ("ssid", C.c_ubyte * 32)]
+
+    class ASSOC(C.Structure):
+        _fields_ = [("ssid", SSID), ("bss_type", C.c_int), ("bssid", C.c_ubyte * 6), ("phy", C.c_int), ("phy_index", W.ULONG),
+                    ("quality", W.ULONG), ("rx", W.ULONG), ("tx", W.ULONG)]
+
+    class SEC(C.Structure):
+        _fields_ = [("enabled", W.BOOL), ("onex", W.BOOL), ("auth", C.c_int), ("cipher", C.c_int)]
+
+    class CONN(C.Structure):
+        _fields_ = [("state", C.c_int), ("mode", C.c_int), ("profile", C.c_wchar * 256), ("assoc", ASSOC), ("sec", SEC)]
+
+    class GUID(C.Structure):
+        _fields_ = [("a", W.DWORD), ("b", W.WORD), ("c", W.WORD), ("d", C.c_ubyte * 8)]
+
+    class INFO(C.Structure):
+        _fields_ = [("guid", GUID), ("desc", C.c_wchar * 256), ("state", C.c_int)]
+
+    class LIST(C.Structure):
+        _fields_ = [("n", W.DWORD), ("i", W.DWORD), ("items", INFO * 1)]
+
+    try:
+        wl = C.WinDLL("wlanapi")
+    except OSError:
+        return []
+    h, ver = W.HANDLE(), W.DWORD()
+    if wl.WlanOpenHandle(2, None, C.byref(ver), C.byref(h)) != 0:
+        return []
+    out = []
+    try:
+        plist = C.POINTER(LIST)()
+        if wl.WlanEnumInterfaces(h, None, C.byref(plist)) != 0:
+            return []
+        try:
+            n = plist.contents.n
+            arr = C.cast(C.addressof(plist.contents.items), C.POINTER(INFO * n)).contents
+            for info in arr:
+                if info.state != 1:          # wlan_interface_state_connected
+                    continue
+                size, data, opt = W.DWORD(), C.c_void_p(), C.c_int()
+                if wl.WlanQueryInterface(h, C.byref(info.guid), 7, None, C.byref(size), C.byref(data), C.byref(opt)) != 0:
+                    continue
+                try:
+                    c = C.cast(data, C.POINTER(CONN)).contents
+                    ssid = bytes(c.assoc.ssid.ssid[:min(32, c.assoc.ssid.len)]).decode("utf-8", "replace")
+                    lvl, why = wifi_verdict(c.sec.auth, c.sec.cipher)
+                    out.append({"iface": info.desc, "ssid": ssid, "auth": AUTH.get(c.sec.auth, str(c.sec.auth)),
+                                "cipher": CIPHER.get(c.sec.cipher, str(c.sec.cipher)), "level": lvl, "why": why})
+                finally:
+                    wl.WlanFreeMemory(data)
+        finally:
+            wl.WlanFreeMemory(plist)
+    finally:
+        wl.WlanCloseHandle(h, None)
+    return out
+

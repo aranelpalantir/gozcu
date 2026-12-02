@@ -30,6 +30,10 @@ Country/ASN lookups use an offline database, so lookups never leave your machine
 - **Heat & power:** every 20 s, the CPU's actual performance, frequency, the firmware **performance limit** (a *static* low limit — power profile/BIOS — is told apart from *real throttling* below its usual value and from slowdowns under load; only the latter alert), ACPI temperature (when the machine reports it) and battery state, read from
   Windows performance counters (no admin needed). Samples are fsync'ed to `thermal.jsonl` (7 days) so the state right before a **sudden shutdown** survives it; unexpected shutdowns
   (Kernel-Power 41, last 14 days) are listed with the last sample taken before each one, and raise a high-priority alert on the next start. Many laptops do not report a real CPU temperature; the card says so.
+- **Local network:** a persistent device inventory (vendor from the offline IEEE list, names, your labels, “known device”), an alert for every never-seen
+  device, gateway impersonation (ARP spoofing) detection, and the ports devices have opened to the internet on your router via UPnP. *Scan network* and
+  *check ports* run only when you click them, only on your own LAN; on networks Windows marks as Public they require an explicit “this is my network”
+  confirmation tied to the network name and the router's MAC. Internet hosts are never scanned. Wi-Fi encryption (open / WEP / TKIP) is checked too.
 - **Address inspector:** click any IP or domain (or type one in the command palette) to see what Gözcü already knows offline — country/ASN, known names,
   which programs talked to it and how much, whether it is blocked — plus one-at-a-time online lookups you trigger yourself: registration data (RDAP, flags
   very young domains), DNS records, the TLS certificate (validated with the Windows chain engine), ping and traceroute. No port scanning of internet hosts.

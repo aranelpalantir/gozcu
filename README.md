@@ -9,7 +9,7 @@
 Bilgisayarda o an ne olup bittiğini (işlemler, ağ trafiği, DNS, güvenlik duvarı) tek ekranda gösteren yerel bir Windows paneli.
 Sunucu yalnızca `127.0.0.1` üzerinde çalışır ve varsayılan olarak hiçbir veri dışarı gönderilmez. İnternete yalnızca sizin açtığınız
 ya da başlattığınız şeyler çıkar: **Telegram bildirimleri** (yalnızca kendi botunuza gider), **güncelleme denetimi** (GitHub'ın herkese açık
-sürüm listesi okunur; varsayılan kapalı), **IP veritabanını indir** düğmesi (db-ip.com) ve **adres inceleme**deki çevrimiçi sorgular (yalnızca bastığınız sorgu). Çevrimdışı IP veritabanı kullanır; sorgular internete çıkmaz.
+sürüm listesi okunur; varsayılan kapalı), **IP veritabanını indir** ve **üretici listesini indir** düğmeleri (db-ip.com, ieee.org) ve **adres inceleme**deki çevrimiçi sorgular (yalnızca bastığınız sorgu). Çevrimdışı IP veritabanı kullanır; sorgular internete çıkmaz.
 
 > **Durum: beta (v0.5.x).** Yönetici gerektiren bazı özellikler (ülke engelleme, açılışta başlatma, yedekten geri yükleme) sınırlı test edildi.
 > Hata ya da güvenlik açığı bildirmek için bkz. [SECURITY.md](SECURITY.md).
@@ -70,6 +70,18 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
   **indir ve kur** çıkar: onaylarsanız yeni `Gozcu.exe` GitHub sürümünden indirilir, sürümdeki SHA-256 özetiyle karşılaştırılır, çalışan dosyanın yerine konur
   ve Gözcü aynı portta, aynı yetkiyle yeniden başlar (eski dosya bir sonraki açılışa kadar `Gozcu.exe.old` olarak kalır). Exe'nin bulunduğu klasöre
   yazılamıyorsa Gözcü'yü yönetici olarak çalıştırın. Exe imzasız olduğundan özet denetimi yalnızca indirmenin bozulmadığını gösterir.
+- **Yerel ağ** (Ağ sekmesi):
+  - *Cihaz envanteri:* ağdaki cihazlar kalıcı olarak hatırlanır; üretici adı (çevrimdışı IEEE listesi), ağdaki adı, ilk/son görülme, kendi etiketiniz ve
+    “Bildiğim cihaz” işareti. Daha önce hiç görülmemiş bir cihaz uyarı üretir (Gözcü kapalıyken gelenler dahil).
+  - *Ağ geçidi taklidi (ARP zehirlenmesi):* yönlendiricinin MAC adresi bu ağda ilk görülenden başka bir adrese geçerse yüksek öncelikli uyarı; aynı MAC başka
+    bir adreste de görünürse ayrıca uyarı. Kafe ve otel ağlarında trafiğin başka bir cihaz üzerinden geçirilmesini yakalar.
+  - *Yönlendiricide internete açılmış portlar (UPnP):* ağdaki cihazların yönlendiriciye sormadan internete açtığı portlar 15 dakikada bir okunur;
+    yeni açılan port uyarı üretir. Yalnızca yerel ağdaki yönlendiriciyle konuşulur.
+  - *Ağı tara* ve *Portlarına bak* yalnızca siz bastığınızda, yalnızca kendi yerel ağınızda çalışır: alt ağdaki adreslere ARP isteği gönderilir, seçilen
+    cihazda yaygın portlar (Telnet, SMB, RDP, VNC, kamera akışı, MQTT, yazıcı…) denenir ve riskliler işaretlenir. Windows'un “Ortak” saydığı ağlarda
+    ancak siz “Bu benim ağım” derseniz çalışır; bu onay ağ adına ve yönlendiricinin MAC adresine bağlıdır. İş yerinde ya da başkasının ağında
+    tarama yapmayın. İnternetteki adresler hiçbir zaman taranmaz.
+  - *Wi-Fi güvenliği* (Güvenlik Kontrolü): bağlı olduğunuz ağ şifresiz, WEP ya da eski WPA/TKIP kullanıyorsa uyarır.
 - **Adres inceleme** (“bu IP / alan adı ne?”): bağlantı, trafik, DNS ve ağ tablolarındaki adreslere tıklayınca ya da komut paletine (`Ctrl+K`) IP / alan adı
   yazınca açılır. *Çevrimdışı:* ülke ve kuruluş, bilinen adlar, çözüldüğü adresler, hangi programların bağlandığı ve ne kadar veri aktarıldığı, engelli olup
   olmadığı (güvenlik duvarı kuralı / hosts), ilgili uyarılar, tek tıkla engelle. *Çevrimiçi (yalnızca düğmesine basınca, tek tek):* kayıt bilgisi
@@ -165,7 +177,7 @@ Panel normal kullanıcıyla da çalışır; sol alttaki **“Yönetici olarak ye
 
 ## Yerel veri dosyaları (depoya girmez)
 
-`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json`, `thermal.jsonl`, `thermal_state.json`, `reshist.jsonl`, `prochist.jsonl`, `settings.json`, `persist_snapshot.json`, `pin.json`, `summary_state.json` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
+`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json`, `thermal.jsonl`, `thermal_state.json`, `reshist.jsonl`, `prochist.jsonl`, `settings.json`, `persist_snapshot.json`, `pin.json`, `summary_state.json`, `lan_devices.json` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
 Hepsi yalnızca bu bilgisayarda durur. İndirdiğiniz IP veritabanları için `geodata/README.md`'ye bakın.
 
 ## Geliştirme ve testler

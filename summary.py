@@ -13,6 +13,7 @@ CHANGES = [("newprog", "ilk kez internete çıkan program"), ("lan", "yerel ağd
            ("persist", "yeni başlangıç / görev / servis kaydı"), ("hosts", "hosts dosyası değişikliği"),
            ("listen", "dışa açık yeni port"), ("fwrule", "yeni gelen izin kuralı"), ("fwrm", "silinen engel kuralı"),
            ("fwprof", "güvenlik duvarı profil değişikliği"), ("newcc", "yeni ülke"),
+           ("arp", "ağ geçidi taklidi şüphesi"), ("upnp", "yönlendiricide internete açılan port"),
            ("pin", "yanlış PIN denemesi")]
 MAX_LEN = 3500
 

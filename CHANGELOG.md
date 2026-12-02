@@ -6,6 +6,10 @@ Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürü
 
 ### Yeni
 
+- **Yerel ağ bölümü** (Ağ sekmesi): cihaz envanteri (üretici adı, etiket, “Bildiğim cihaz”, ilk/son görülme), ağ geçidi taklidi (ARP zehirlenmesi)
+  uyarısı, yönlendiricide UPnP ile internete açılmış portlar ve yeni açılan port uyarısı. İsteğe bağlı *Ağı tara* ve *Portlarına bak*: yalnızca siz
+  bastığınızda ve yalnızca kendi ağınızda; Windows'un “Ortak” saydığı ağlarda ancak “Bu benim ağım” onayıyla.
+- **Wi-Fi güvenliği** (Güvenlik Kontrolü): şifresiz, WEP ya da eski WPA/TKIP ağlar için uyarı.
 - **Adres inceleme:** tablolardaki bir IP ya da alan adına tıklayınca (ya da `Ctrl+K` ile yazınca) o adres hakkında Gözcü'nün bildikleri görünür:
   ülke ve kuruluş, hangi programların bağlandığı, ne kadar veri aktarıldığı, engelli olup olmadığı. İsterseniz tek tek çevrimiçi sorgu yapabilirsiniz:
   kayıt bilgisi, DNS kayıtları, sertifika, ping ve rota izleme. Çevrimiçi sorgular yalnızca düğmesine bastığınızda çalışır.

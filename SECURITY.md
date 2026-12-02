@@ -22,6 +22,12 @@ Only the latest commit on `main` / the latest release.
 - Actions that change the system (firewall rules, process termination, scheduled task) require the dashboard to be started as administrator.
 - Telegram bot tokens are encrypted with Windows DPAPI (current Windows account only) and are never sent back to the browser.
 
+## Network scanning
+
+The local-network section can send ARP requests across your own subnet and try a fixed list of common TCP ports on one chosen device. Both run only
+when you click them, only on private addresses of a network your PC is directly on, and on networks Windows marks as *Public* only after you confirm
+that the network is yours. There is no scanning of internet addresses.
+
 ## Dual-use note
 
 Gözcü is a defensive/monitoring tool for your **own** computer. Do not use it on systems you do not own or administer.

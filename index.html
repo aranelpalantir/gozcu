@@ -475,9 +475,23 @@ kbd{font:11px var(--mono);background:var(--panel2);border:1px solid var(--border
         <div class="card"><h3>En çok bağlanılan internet adresleri</h3><div class="tw short" id="topremote"></div></div>
         <div class="card"><h3>Bağlantı sayısına göre işlemler</h3><div class="list" id="byproc"></div></div>
       </div>
+      <div class="card" style="margin-top:14px"><h3>Yerel ağ <span class="r muted" id="lanstat"></span></h3>
+        <div id="langw"></div>
+        <div class="toolbar" style="margin:12px 0 0">
+          <input type="search" id="lanq" placeholder="IP, MAC, üretici, etiket ara…">
+          <label class="chk"><input type="checkbox" id="lanon"> Yalnızca çevrimiçi</label>
+          <label class="chk"><input type="checkbox" id="lanunk"> Yalnızca bilmediklerim</label>
+          <span class="grow"></span><span class="count" id="lancount"></span>
+          <button class="sm" id="lansweep" title="Bu ağdaki tüm adreslere ARP isteği gönderip sessiz duran cihazları da bulur">Ağı tara</button>
+        </div>
+        <div id="lanmsg" class="muted" style="font-size:12px;margin-top:6px"></div>
+        <div class="tw short" id="landevs"></div>
+        <div class="muted" style="font-size:12px;margin-top:8px">Bir cihaza tıklayınca ayrıntıları, etiketleme ve “portlarına bak” açılır. Gözcü cihazları ARP tablosundan kendiliğinden öğrenir; tarama ve port denetimi yalnızca siz isteyince, yalnızca yerel ağda yapılır.</div>
+      </div>
       <div class="grid two" style="margin-top:14px">
-        <div class="card"><h3>Yerel ağdaki cihazlar (ARP) <span class="r muted" id="nbcount"></span></h3><div class="tw short" id="neighbors"></div></div>
-        <div class="card"><h3>DNS sunucuları ve ağ profilleri</h3><div id="dns"></div></div>
+        <div class="card"><h3>Yönlendiricide internete açılmış portlar (UPnP) <span class="r muted" id="upnpinfo"></span></h3><div id="upnp"></div></div>
+        <div class="card"><h3>DNS sunucuları ve ağ profilleri</h3><div id="dns"></div>
+          <div class="sect">Cihaz üreticisi listesi <span class="muted" style="font-weight:400">IEEE, çevrimdışı</span></div><div id="ouibox" class="muted">…</div></div>
       </div>
     </section>
 
@@ -1483,6 +1497,81 @@ document.addEventListener("click",async e=>{
 
 /* ================= GÜVENLİK DUVARI ================= */
 let FWDATA=null;
+/* ---------- yerel ağ: envanter, ağ geçidi, UPnP, tarama, port denetimi ---------- */
+let LAN=null, LANPOLL=null;
+const ipKey = ip => String(ip||"").split(".").map(x=>x.padStart(3,"0")).join(".");
+const devName = d => d.label || d.vendor || (d.random ? "Rastgele MAC'li cihaz (telefon / tablet)" : "Bilinmeyen cihaz");
+async function loadLan(force){ try{ LAN=await api("/api/lan"+(force?"?force=1":"")); }catch(e){ return; } renderLan();
+  clearTimeout(LANPOLL); if(LAN.sweep.state==="run"||LAN.oui_dl.state==="run") LANPOLL=setTimeout(loadLan,1500); }
+function renderLan(){ const L=LAN; if(!L) return;
+  const on=L.devices.filter(x=>x.online).length, unk=L.devices.filter(x=>!x.known).length;
+  $("#lanstat").textContent=`${on} çevrimiçi · ${L.devices.length} cihaz biliniyor · ${unk} tanımlanmamış`;
+  const gw=L.gateways.map(g=>{ const bad=L.arp.find(a=>a.msg.includes(g.ip));
+    return `<div class="li"><div style="white-space:normal;min-width:0"><b>Ağ geçidi</b> <span class="mono">${addrLink(g.ip)}</span> <span class="muted">${esc([g.net, g.vendor, g.mac].filter(Boolean).join(" · "))}</span>`+
+      `<div class="${bad?(bad.level==="high"?"bad":"warn"):"muted"}" style="font-size:12px">${bad?esc(bad.msg):`Yönlendiricinin MAC adresi değişmedi${g.seen>1?` (bu ağda ${g.seen} farklı MAC görüldü)`:""} — ARP zehirlenmesi belirtisi yok`}</div>`+
+      (g.own?"":`<div class="muted" style="font-size:12px">Windows bu ağı “Ortak” sayıyor: ${g.trusted?"bu ağın taranmasına izin verdiniz.":"tarama ve port denetimi kapalı. Kendi ağınızsa izin verebilirsiniz."} <a href="javascript:void(0)" data-trust="${esc(g.nic)}" data-on="${g.trusted?0:1}">${g.trusted?"İzni kaldır":"Bu benim ağım"}</a></div>`)+
+      `</div><span class="tag ${bad?(bad.level==="high"?"bad":"warn"):"ok"}">${bad?"Dikkat":"Normal"}</span></div>`; }).join("");
+  const wifi=(L.wifi||[]).map(w=>`<div class="li"><div style="white-space:normal;min-width:0"><b>Wi-Fi</b> ${esc(w.ssid||w.iface)} <span class="muted">${esc(w.auth)} · ${esc(w.cipher)}</span><div class="${w.level==="ok"?"muted":w.level}" style="font-size:12px">${esc(w.why)}</div></div><span class="tag ${w.level}">${w.level==="ok"?"Güvenli":w.level==="bad"?"Güvensiz":"Zayıf"}</span></div>`).join("");
+  $("#langw").innerHTML = (gw||wifi) ? `<div class="list">${gw}${wifi}</div>` : '<div class="muted">Ağ geçidi bulunamadı.</div>';
+  const q=$("#lanq").value.toLowerCase(), oo=$("#lanon").checked, uo=$("#lanunk").checked;
+  const rows=L.devices.filter(d=>(!oo||d.online)&&(!uo||!d.known)&&(!q||[d.ip,d.mac,d.vendor,d.label,d.host,(d.ips||[]).join(" ")].join(" ").toLowerCase().includes(q)));
+  const n=table($("#landevs"),"lan",[
+    {k:"online",l:"",s:d=>d.online?1:0,f:d=>`<span class="dot ${d.online?"ok":""}" title="${d.online?"çevrimiçi":"şu an görünmüyor"}"></span>`},
+    {k:"name",l:"Cihaz",s:d=>devName(d),cls:"wrap",f:d=>`${d.label?`<b>${esc(d.label)}</b>`:esc(devName(d))}${d.gateway?' <span class="tag info">ağ geçidi</span>':""}${d.known?' <span class="tag ok" title="Bildiğim cihaz olarak işaretlendi">✓</span>':""}`+
+      (d.host||(d.label&&d.vendor)?`<span class="sub">${esc([d.host,d.label?d.vendor:""].filter(Boolean).join(" · "))}</span>`:"")},
+    {k:"ip",l:"IP",s:d=>ipKey(d.ip),f:d=>`<span class="mono">${esc(d.ip)}</span>`},
+    {k:"mac",l:"MAC",f:d=>`<span class="mono">${esc(d.mac)}</span>${d.random?' <span class="tag" title="Rastgele (özel) MAC: telefonların Wi-Fi gizlilik özelliği; üretici bilinemez">rastgele</span>':""}`},
+    {k:"first",l:"İlk görülme",s:d=>d.first,f:d=>`<span class="muted">${dt(d.first)}</span>`},
+    {k:"last",l:"Son görülme",s:d=>d.last,f:d=>`<span class="muted">${d.online?"şimdi":dt(d.last)}</span>`}],
+    rows,{sort:"online",empty:esc(L.err||"Henüz cihaz görülmedi"),click:d=>openLanDevice(d.mac),
+      csv:[{l:"IP",v:d=>d.ip},{l:"MAC",v:d=>d.mac},{l:"Üretici",v:d=>d.vendor},{l:"Etiket",v:d=>d.label},{l:"Bilinen",v:d=>d.known?"evet":""},{l:"İlk",v:d=>dt(d.first)},{l:"Son",v:d=>dt(d.last)}]});
+  $("#lancount").textContent=`${n} cihaz`;
+  const sw=L.sweep; $("#lansweep").disabled=sw.state==="run"||!L.nets.length;
+  $("#lansweep").title=L.nets.length?`Taranacak: ${L.nets.join(", ")}`:(L.skipped.join("; ")||"Taranabilecek yerel ağ yok");
+  $("#lanmsg").innerHTML = sw.state==="run" ? `<span class="warn">${esc(sw.msg)}</span>` : sw.state!=="idle" ? `<span class="${sw.state==="err"?"bad":""}">${esc(sw.msg)}</span> · ${tm(sw.t)}`
+    : (L.skipped.length?esc(L.skipped.join("; ")):"");
+  // UPnP
+  $("#upnpinfo").textContent = L.upnp_t ? "son denetim "+tm(L.upnp_t) : "denetleniyor…";
+  $("#upnp").innerHTML = (!L.router ? `<div class="empty">${esc(L.upnp_err||"Henüz denetlenmedi")}</div>`
+      : L.upnp.length ? `<div class="list">${L.upnp.map(m=>`<div class="li"><div style="white-space:normal;min-width:0"><span class="mono">${esc(m.proto)} ${m.ext}</span> → <span class="mono">${esc(m.client)}:${m.port}</span> ${m.who?`<span class="muted">${esc(m.who)}</span>`:""}${m.desc?`<div class="muted" style="font-size:12px">${esc(m.desc)}${m.lease?` · ${dur(m.lease)} sonra kapanır`:""}</div>`:""}</div>${m.enabled?'<span class="tag warn">İnternete açık</span>':'<span class="tag">Kapalı</span>'}</div>`).join("")}</div>`
+      : `<div class="empty ok">Yönlendirici (${esc(L.router)}) UPnP ile açılmış port bildirmiyor.</div>`)
+    + `<div style="margin-top:8px;display:flex;gap:8px;align-items:center"><button class="sm" id="upnpnow" style="white-space:nowrap;flex:none">Şimdi sor</button><span class="muted" style="font-size:12px">UPnP, ağdaki cihazların yönlendiriciye sormadan internete port açmasını sağlar. Kullanmıyorsanız yönlendiricide kapatmak daha güvenlidir.</span></div>`;
+  $("#upnpnow").onclick=async()=>{ const b=$("#upnpnow"); b.disabled=true; b.textContent="Soruluyor…"; const r=await post("/api/lan/upnp",{}); r.ok?toast(r.router?`${r.n} UPnP kaydı`:r.error):toast(r.error,1); loadLan(); };
+  // üretici listesi
+  const o=L.oui, dl=L.oui_dl, run=dl.state==="run";
+  $("#ouibox").innerHTML=`<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><div style="flex:1;min-width:200px">${o.ready?`<span class="ok">●</span> ${esc(o.source)}`:`<span class="warn">●</span> ${esc(o.status)} — cihazların üreticisi görünmez`}`+
+    (dl.state!=="idle"?`<div class="${dl.state==="err"?"bad":"muted"}" style="margin-top:4px">${esc(dl.msg)}</div>`:"")+`</div><button class="sm" id="ouidl" ${run?"disabled":""}>${run?"İndiriliyor…":o.ready?"⬇ Güncelle":"⬇ İndir"}</button></div>`;
+  $("#ouidl").onclick=async()=>{ if(!await uiConfirm("IEEE'nin herkese açık MAC üretici listesi (standards-oui.ieee.org, yaklaşık 4 MB) indirilsin mi?\n\nYalnızca bu düğmeye bastığınızda internete çıkılır; cihaz üreticileri bundan sonra tamamen çevrimdışı bulunur.",{title:"Üretici listesini indir",ok:"İndir",danger:false})) return;
+    const r=await post("/api/oui/download",{}); r.ok?loadLan():toast(r.error,1); };
+}
+["#lanq","#lanon","#lanunk"].forEach(s=>$(s).addEventListener("input",renderLan));
+$("#langw").addEventListener("click",async e=>{ const a=e.target.closest("[data-trust]"); if(!a) return; e.preventDefault(); const on=a.dataset.on==="1";
+  if(on && !await uiConfirm("Bu ağ sizin (ev / iş yeriniz) mi?\n\nOnaylarsanız Gözcü bu ağda tarama ve port denetimine izin verir. Onay ağın adına ve yönlendiricinin MAC adresine bağlanır: aynı adlı başka bir ağ (ör. bir kafede) bu izni almaz.\n\nWindows'un ağ profilini değiştirmez; ağ “Ortak” kalır.",{title:"Bu benim ağım",ok:"Evet, benim ağım",danger:false})) return;
+  const r=await post("/api/lan/trust",{nic:a.dataset.trust,trust:on}); r.ok?toast(on?"Bu ağda taramaya izin verildi":"İzin kaldırıldı"):toast(r.error,1); loadLan(); });
+$("#lansweep").onclick=async()=>{ if(!LAN) return;
+  if(!await uiConfirm(`Bu ağdaki tüm adreslere kısa bir ARP isteği gönderilip yanıt veren cihazlar listelenecek (${LAN.nets.join(", ")}); 15–30 saniye sürer.\n\nYalnızca kendi ağınızda yapın: iş yerinde ya da başkasının ağında ağ yöneticisi bunu tarama olarak görebilir. Windows'un “Ortak” saydığı ağlarda (kafe, otel…) tarama yapılmaz.`,{title:"Yerel ağı tara",ok:"Tara",danger:false})) return;
+  const r=await post("/api/lan/sweep",{}); if(!r.ok){ toast(r.error,1); return; } loadLan(); };
+async function openLanDevice(mac){ const d=(LAN&&LAN.devices.find(x=>x.mac===mac)); if(!d) return;
+  $("#drawer").classList.add("on"); $("#dtitle").textContent=devName(d);
+  const kv=rows=>`<dl class="kv">${rows.filter(r=>r[1]).map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
+  $("#dbody").innerHTML=`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"><span class="tag ${d.online?"ok":""}">${d.online?"Çevrimiçi":"Şu an görünmüyor"}</span>${d.gateway?'<span class="tag info">Ağ geçidi</span>':""}${d.known?'<span class="tag ok">Bildiğim cihaz</span>':'<span class="tag warn">Tanımlanmamış</span>'}${d.random?'<span class="tag">Rastgele MAC</span>':""}</div>`+
+    kv([["Etiket",esc(d.label)],["Üretici",esc(d.vendor||(d.random?"bilinemez (rastgele MAC)":"bilinmiyor"))],["Ağdaki adı",esc(d.host)],["IP",addrLink(d.ip)],["Önceki IP'ler",esc((d.ips||[]).filter(x=>x!==d.ip).join(", "))],
+        ["MAC",`<span class="mono">${esc(d.mac)}</span>`],["Arayüz",esc(d.nic)],["İlk görülme",dt(d.first)],["Son görülme",d.online?"şimdi":dt(d.last)]])+
+    `<div class="sect">Eylemler</div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="sm" id="ld-ports" title="Yaygın ${"portlarda"} TCP bağlantısı dener (yalnızca bu cihaz, birkaç saniye)">Portlarına bak</button>
+      <button class="sm" id="ld-label">Etiketle</button><button class="sm" id="ld-known">${d.known?"Bildiğim cihaz değil":"Bildiğim cihaz"}</button><button class="sm" id="ld-forget" title="Listeden siler; yeniden görünürse yeni cihaz uyarısı verilir">Unut</button></div>
+    <div id="ld-out"></div>`;
+  const meta=async b=>{ const r=await post("/api/lan/meta",{mac,...b}); if(!r.ok){ toast(r.error,1); return; } await loadLan(); openLanDevice(mac); };
+  $("#ld-label").onclick=async()=>{ const v=await uiAsk({title:"Cihazı etiketle",text:`${d.ip} · ${d.mac}`,input:{value:d.label||"",placeholder:"ör. salondaki TV"},ok:"Kaydet"}); if(v!==null) meta({label:v}); };
+  $("#ld-known").onclick=()=>meta({known:!d.known});
+  $("#ld-forget").onclick=async()=>{ if(!await uiConfirm(`${devName(d)} (${d.mac}) listeden silinsin mi? Yeniden görünürse “yeni cihaz” uyarısı verilir.`,{title:"Cihazı unut",ok:"Unut",danger:false})) return;
+    const r=await post("/api/lan/forget",{mac}); r.ok?(closeDrawer(),loadLan()):toast(r.error,1); };
+  $("#ld-ports").onclick=async()=>{ const b=$("#ld-ports"), out=$("#ld-out"); b.disabled=true; b.textContent="Bakılıyor…"; out.innerHTML='<div class="prog" style="margin-top:12px"><i></i></div>';
+    const r=await post("/api/lan/ports",{ip:d.ip}); b.disabled=false; b.textContent="Portlarına bak";
+    if(!r.ok){ out.innerHTML=`<div class="empty bad">${esc(r.error)}</div>`; return; }
+    out.innerHTML=`<div class="sect">Açık portlar <span class="muted" style="font-weight:400">${r.checked} yaygın port denendi · ${r.secs} sn</span></div>`+(r.open.length
+      ? `<div class="list">${r.open.map(p=>`<div class="li"><div style="white-space:normal"><span class="mono">TCP ${p.port}</span> <b>${esc(p.name)}</b>${p.why?`<div class="muted" style="font-size:12px">${esc(p.why)}</div>`:""}</div>${p.level?`<span class="tag ${p.level}">${p.level==="bad"?"Riskli":"Dikkat"}</span>`:"<span></span>"}</div>`).join("")}</div>`
+      : '<div class="empty ok">Denenen portların hiçbiri açık değil.</div>'); };
+}
 /* ---------- adres inceleme: "bu IP / alan adı ne?" ---------- */
 const addrLink = (v,label) => `<a href="javascript:void(0)" class="addr" data-addr="${esc(v)}" title="Bu adresi incele">${esc(label??v)}</a>`;
 document.addEventListener("click",e=>{ const a=e.target.closest&&e.target.closest("[data-addr]"); if(!a) return; e.preventDefault(); e.stopPropagation(); openAddr(a.dataset.addr); },true);
@@ -1711,9 +1800,7 @@ async function loadNet(force){
   renderFlow(d);
   const mx=Math.max(1,...d.by_proc.map(x=>x[1]));
   $("#byproc").innerHTML = d.by_proc.map(([n,c])=>`<div class="li"><div><div class="n">${esc(n)}</div><div class="bar" style="margin-top:3px"><i style="width:${c/mx*100}%"></i></div></div><div class="mono">${c}</div></div>`).join("")||'<div class="muted">–</div>';
-  $("#nbcount").textContent = d.neighbors.length+" cihaz";
-  table($("#neighbors"),"nb",[{k:"ip",l:"IP",f:r=>`<span class="mono">${esc(r.ip)}</span>`},{k:"mac",l:"MAC",cls:"mono"},{k:"state",l:"Durum"},{k:"nic",l:"Arayüz"}],
-    d.neighbors,{sort:"ip",desc:false,empty:esc(d.err||"Kayıt yok")});
+  loadLan();
   $("#dns").innerHTML = `<div class="pcard">${d.dns.map(x=>`<div class="row"><span class="muted">${esc(x.nic)}</span><span class="mono">${esc(x.servers)}</span></div>`).join("")}</div>
     <div class="sect">Ağ profilleri</div><div class="pcard">${(d.profiles||[]).map(p=>`<div class="row"><span>${esc(p.alias)} — ${esc(p.name)}</span><span class="${p.cat==="Public"?"ok":"warn"}">${p.cat==="Public"?"Genel (daha güvenli)":p.cat==="Private"?"Özel":esc(p.cat)}</span></div>`).join("")}</div>
     <p class="muted" style="font-size:12px">Halka açık Wi-Fi'larda ağ profilinin “Genel” olması önerilir; “Özel” profil, dosya paylaşımı ve cihaz keşfini açar.</p>`;

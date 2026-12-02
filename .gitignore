@@ -17,6 +17,7 @@ prochist.jsonl
 persist_snapshot.json
 pin.json
 summary_state.json
+lan_devices.json
 backups/
 *.tmp
 *.bak
@@ -28,6 +29,7 @@ __pycache__/
 
 # İndirilen IP veritabanları (geodata/README.md'ye bakın)
 geodata/*.csv.gz
+geodata/oui.csv
 build/
 dist/
 .build-venv/

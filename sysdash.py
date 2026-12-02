@@ -1871,6 +1871,12 @@ def security_checks():
     except OSError as e:
         add("hosts", "hosts dosyası", "info", f"Okunamadı: {e}")
 
+    try:      # Wi-Fi şifreleme türü (lanwatch dosyanın aşağısında içe aktarılır; bu işlev çağrıldığında yüklenmiştir)
+        for w in CACHE["wifi"].get()[0] or []:
+            add("wifi", f"Wi-Fi güvenliği: {w['ssid'] or w['iface']}", w["level"], f"{w['auth']}, {w['cipher']}. {w['why']}")
+    except Exception:
+        pass
+
     try:
         shares = ps_json("Get-CimInstance Win32_Share | ForEach-Object { [pscustomobject]@{n=$_.Name; p=$_.Path; t=$_.Type} } | ConvertTo-Json -Compress", timeout=30)
         user_shares = [s for s in shares if not str(s.get("n", "")).endswith("$")]
@@ -4440,40 +4446,265 @@ def post_addr_lookup(b):
     return {"ok": True, "tool": tool, "data": data}
 
 
-# ---- Yerel ağda yeni cihaz izleyici
+# ---- Yerel ağ: cihaz envanteri, üretici, ağ geçidi taklidi, UPnP, tarama
+import lanwatch   # noqa: E402
+_DATA_DIRS = [os.path.join(APP_DIR, "geodata")] + ([os.path.join(os.path.dirname(sys.executable), "geodata")] if FROZEN else [])
+LANINV = lanwatch.Inventory(os.path.join(APP_DIR, "lan_devices.json"))
+OUI = lanwatch.Oui(_DATA_DIRS)
+LAN = {"router": "", "upnp": None, "upnp_t": 0, "upnp_err": "", "arp": [],
+       "sweep": {"state": "idle", "msg": "", "done": 0, "total": 0, "t": 0, "new": 0}, "oui_dl": {"state": "idle", "msg": ""}}
+_lan_lock = threading.Lock()
+
+
+def gateways():
+    return ps_json(
+        "Get-NetRoute -DestinationPrefix 0.0.0.0/0 -ErrorAction SilentlyContinue | Where-Object { $_.NextHop -ne '0.0.0.0' } |"
+        " ForEach-Object { [pscustomobject]@{ ip=$_.NextHop; nic=$_.InterfaceAlias; metric=$_.RouteMetric } } | ConvertTo-Json -Compress",
+        timeout=30)
+
+
+CACHE["gateways"] = Cached(gateways, 60)
+CACHE["wifi"] = Cached(lanwatch.wifi_status, 60)
+
+
+def _profiles():
+    """-> ({arayüz: 'Public'|'Private'|...}, {arayüz: ağın adı})"""
+    rows, _ = CACHE["net_profiles"].get()
+    return ({r.get("alias"): r.get("cat", "") for r in rows or []}, {r.get("alias"): r.get("name", "") for r in rows or []})
+
+
+def _net_key(nic):
+    """Ağı tanımlayan anahtar: "ağ adı|yönlendiricinin MAC adresi" (ikisi de bilinmiyorsa '')."""
+    _, names = _profiles()
+    gws, _ = CACHE["gateways"].get()
+    nb, _ = CACHE["neighbors"].get()
+    gw = next((g.get("ip") for g in gws or [] if g.get("nic") == nic), None)
+    mac = next((lanwatch.norm_mac(n.get("mac")) for n in nb or [] if n.get("nic") == nic and n.get("ip") == gw), "")
+    name = names.get(nic, "")
+    return f"{name}|{mac}" if name and mac else ""
+
+
+def _trusted(nic):
+    k = _net_key(nic)
+    return bool(k) and k in LANINV.trusted
+
+
+def _ifaces():
+    st = psutil.net_if_stats()
+    return [(n, a.address, a.netmask) for n, al in psutil.net_if_addrs().items() for a in al
+            if a.family == socket.AF_INET and a.netmask and st.get(n) and st[n].isup]
+
+
+def _own_macs():
+    """Bu bilgisayarın kendi ağ kartlarının MAC adresleri (ARP tablosunda kendimizi 'cihaz' saymayalım)."""
+    return {lanwatch.norm_mac(a.address) for al in psutil.net_if_addrs().values() for a in al if a.family == psutil.AF_LINK}
+
+
+def _lan_seen(nb):
+    out, own = [], _own_macs()
+    for n in nb or []:
+        mac, ip = lanwatch.norm_mac(n.get("mac")), str(n.get("ip") or "")
+        if not mac or mac in own or ip.startswith(("224.", "239.")) or ip.endswith(".255"):
+            continue
+        # Hyper-V / WSL / Docker sanal ağı: 00-15-5D Microsoft Hyper-V MAC öneki, vEthernet sanal anahtar.
+        if mac.startswith("00-15-5D") or str(n.get("nic") or "").lower().startswith("vethernet"):
+            continue
+        out.append({"mac": mac, "ip": ip, "nic": n.get("nic") or ""})
+    return out
+
+
+def _new_device_alert(mac, ip):
+    vendor = OUI.vendor(mac)
+    MON.add_alert(("lan", mac), "warn",
+                  f"Yerel ağda yeni cihaz göründü: {ip} ({mac}" + (f", {vendor}" if vendor else "") + ")" +
+                  (" - rastgele (özel) MAC adresi kullanıyor; büyük olasılıkla bir telefon ya da tablet" if lanwatch.is_random_mac(mac) else "") +
+                  ". Tanıyorsanız Ağ sayfasında “Bildiğim cihaz” olarak işaretleyebilirsiniz.", name="yerel ağ")
+
+
 def _lan_watch():
-    t0 = time.time()
-    known = None
+    t0, seeding, n = time.time(), not LANINV.seeded, 0
     while True:
         try:
             nb, err = CACHE["neighbors"].get(True)
-            cur = {}
-            for n in nb or []:
-                mac = (n.get("mac") or "").upper()
-                ip = n.get("ip") or ""
-                if not mac or ip.startswith(("224.", "239.")) or ip.endswith(".255"):
-                    continue
-                # Hyper-V / WSL / Docker sanal ağı: 00-15-5D Microsoft Hyper-V MAC öneki, vEthernet sanal anahtar.
-                # Her WSL/kapsayıcı başlangıcında "yeni cihaz" uyarısı üretiyordu; gerçek cihaz değil.
-                if mac.upper().startswith("00-15-5D") or str(n.get("nic") or "").lower().startswith("vethernet"):
-                    continue
-                cur[mac] = ip
-            if known is None:
-                if nb or not err:
-                    known = set(cur)
-            elif time.time() - t0 < 180:
-                known.update(cur)  # ARP önbelleği ısınana kadar sessiz referans
-            else:
-                for mac, ip in cur.items():
-                    if mac not in known:
-                        known.add(mac)
-                        rnd = int(mac.replace("-", "")[:2], 16) & 2
-                        MON.add_alert(("lan", mac), "warn",
-                                      f"Yerel ağda yeni cihaz göründü: {ip} ({mac})" +
-                                      (" - rastgele (özel) MAC adresi kullanıyor" if rnd else ""))
+            if nb or not err:
+                new = LANINV.observe(_lan_seen(nb))
+                if seeding:                         # ilk kurulum: ARP önbelleği ısınana kadar sessiz referans
+                    if time.time() - t0 >= 180:
+                        seeding, LANINV.seeded = False, True
+                else:
+                    for mac in new:
+                        _new_device_alert(mac, (LANINV.devices.get(mac) or {}).get("ip", ""))
+                n += 1
+                if new or n % 10 == 0 or not seeding and not LANINV.seeded:
+                    LANINV.save()
+                gws, _ = CACHE["gateways"].get()
+                _, names = _profiles()
+                issues = lanwatch.check_gateways(LANINV, gws or [], nb or [], lambda nic: names.get(nic, ""))
+                for key, lvl, msg in issues:
+                    MON.add_alert_cool(key, 6 * 3600, lvl, msg, name="ağ geçidi")
+                with _lan_lock:
+                    LAN["arp"] = [{"t": time.time(), "level": lvl, "msg": msg} for _, lvl, msg in issues] or \
+                        [x for x in LAN["arp"] if time.time() - x["t"] < 3600]
         except Exception:
             traceback.print_exc()
         time.sleep(30)
+
+
+def _upnp_check():
+    r = lanwatch.upnp_mappings()
+    with _lan_lock:
+        LAN.update(router=r["router"], upnp=r["mappings"], upnp_err=r["error"], upnp_t=time.time())
+    if r["router"] and not r["error"]:
+        keys = [lanwatch.mapping_key(m) for m in r["mappings"]]
+        prev = LANINV.upnp
+        if prev is not None:
+            fresh = [m for m in r["mappings"] if lanwatch.mapping_key(m) not in prev]
+            for m in fresh[:5]:
+                who = next((d.get("label") or OUI.vendor(d["mac"]) for d in list(LANINV.devices.values())
+                            if d.get("ip") == m["client"]), "")
+                MON.add_alert(("upnp", lanwatch.mapping_key(m)), "warn",
+                              f'Yönlendiricide internete yeni bir port açıldı (UPnP): {m["proto"]} {m["ext"]} → {m["client"]}:{m["port"]}'
+                              + (f" ({who})" if who else "") + (f' “{m["desc"]}”' if m["desc"] else "")
+                              + ". Bu cihaz artık internetten doğrudan erişilebilir; siz açmadıysanız yönlendiricide UPnP'yi kapatmayı düşünün.",
+                              name="UPnP")
+        LANINV.upnp = keys
+        LANINV.save()
+    return r
+
+
+def _upnp_loop():
+    time.sleep(90)
+    while True:
+        try:
+            _upnp_check()
+        except Exception:
+            traceback.print_exc()
+        time.sleep(900)
+
+
+def api_lan(q):
+    force = q.get("force", ["0"])[0] == "1"
+    nb, err = CACHE["neighbors"].get(force)
+    online = {lanwatch.norm_mac(n.get("mac")): n for n in nb or [] if str(n.get("state")) not in ("Stale", "Unreachable")}
+    gws, _ = CACHE["gateways"].get()
+    cats, names = _profiles()
+    gw_ips = {g.get("ip") for g in gws or []}
+    devs, own = [], _own_macs()
+    with LANINV.lock:
+        items = [dict(d) for d in LANINV.devices.values() if d["mac"] not in own]
+    for d in items:
+        ip = d.get("ip", "")
+        devs.append({**d, "vendor": OUI.vendor(d["mac"]), "random": lanwatch.is_random_mac(d["mac"]),
+                     "online": d["mac"] in online, "gateway": ip in gw_ips,
+                     "host": (rdns(ip) or "") if ip else ""})
+    devs.sort(key=lambda d: (not d["online"], tuple(int(x) for x in d.get("ip", "0.0.0.0").split(".") if x.isdigit())))
+    arp_by = {(n.get("nic"), n.get("ip")): lanwatch.norm_mac(n.get("mac")) for n in nb or []}
+    gwl = []
+    for g in gws or []:
+        mac = arp_by.get((g.get("nic"), g.get("ip")), "")
+        net = names.get(g.get("nic")) or g.get("nic") or ""
+        gwl.append({"ip": g.get("ip"), "nic": g.get("nic"), "net": net, "cat": cats.get(g.get("nic"), ""), "mac": mac,
+                    "vendor": OUI.vendor(mac), "seen": len(LANINV.gateways.get(f"{net}|{g.get('ip')}", [])),
+                    "trusted": _trusted(g.get("nic")), "own": cats.get(g.get("nic"), "") in lanwatch.OWN_CATS})
+    nets, skipped = lanwatch.sweep_targets(_ifaces(), lambda n: cats.get(n, ""), _trusted)
+    with _lan_lock:
+        ups = [dict(m, who=next((x.get("label") or x["vendor"] for x in devs if x.get("ip") == m["client"]), ""))
+               for m in (LAN["upnp"] or [])]
+        out = {"devices": devs, "err": err, "gateways": gwl, "arp": list(LAN["arp"]), "router": LAN["router"], "upnp": ups,
+               "upnp_known": LAN["upnp"] is not None, "upnp_t": LAN["upnp_t"], "upnp_err": LAN["upnp_err"],
+               "sweep": dict(LAN["sweep"]), "oui_dl": dict(LAN["oui_dl"])}
+    wifi, _ = CACHE["wifi"].get()
+    out.update(oui={"ready": OUI.ready, "status": OUI.status, "source": OUI.source}, wifi=wifi or [],
+               nets=[f"{n} ({net})" for n, net in nets], skipped=skipped)
+    return out
+
+
+def post_lan_meta(b):
+    known = b.get("known")
+    ok = LANINV.set_meta(b.get("mac"), b.get("label"), None if known is None else bool(known))
+    return {"ok": ok, "error": "" if ok else "Cihaz bulunamadı"}
+
+
+def post_lan_forget(b):
+    ok = LANINV.forget(b.get("mac"))
+    return {"ok": ok, "error": "" if ok else "Cihaz bulunamadı"}
+
+
+def _sweep_run(nets):
+    sw = LAN["sweep"]
+    try:
+        found = lanwatch.sweep(nets, progress=lambda d, t: sw.update(done=d, total=t, msg=f"Taranıyor… {d}/{t}"))
+        own = _own_macs()
+        new = LANINV.observe([f for f in found if f["mac"] not in own])
+        LANINV.save()
+        CACHE["neighbors"].t = 0
+        sw.update(state="ok", msg=f"Tarama bitti: {len(found)} cihaz yanıt verdi" + (f", {len(new)} tanesi yeni" if new else ""),
+                  new=len(new), t=time.time())
+        MON.add_event("action", "info", f"Yerel ağ tarandı ({', '.join(str(n) for _, n in nets)}): {len(found)} cihaz, {len(new)} yeni")
+    except Exception as e:
+        traceback.print_exc()
+        sw.update(state="err", msg=f"Tarama başarısız: {e}", t=time.time())
+
+
+def post_lan_sweep(b):
+    sw = LAN["sweep"]
+    if sw["state"] == "run":
+        return {"ok": False, "error": "Tarama zaten sürüyor"}
+    cats, _ = _profiles()
+    nets, skipped = lanwatch.sweep_targets(_ifaces(), lambda n: cats.get(n, ""), _trusted)
+    if not nets:
+        return {"ok": False, "error": "; ".join(skipped) or "Taranabilecek bir yerel ağ yok"}
+    sw.update(state="run", msg="Başlatılıyor…", done=0, total=sum(n.num_addresses - 2 for _, n in nets), new=0, t=time.time())
+    threading.Thread(target=_sweep_run, args=(nets,), daemon=True).start()
+    return {"ok": True, "nets": [str(n) for _, n in nets], "skipped": skipped}
+
+
+def post_lan_ports(b):
+    ip = str(b.get("ip") or "").strip()
+    cats, _ = _profiles()
+    why = lanwatch.port_allowed(ip, _ifaces(), lambda n: cats.get(n, ""), _trusted)
+    if why:
+        return {"ok": False, "error": why}
+    t0 = time.time()
+    res = lanwatch.port_check(ip)
+    MON.add_event("action", "info", f"Yerel cihazın portlarına bakıldı: {ip} — {len(res)} açık port")
+    return {"ok": True, "ip": ip, "open": res, "checked": len(lanwatch.LAN_PORTS), "secs": round(time.time() - t0, 1)}
+
+
+def post_lan_trust(b):
+    nic = str(b.get("nic") or "")
+    key = _net_key(nic)
+    if not key:
+        return {"ok": False, "error": "Bu ağ tanımlanamadı (ağ adı ya da yönlendirici bilinmiyor)"}
+    trust = bool(b.get("trust"))
+    LANINV.set_trust(key, trust)
+    MON.add_event("action", "warn" if trust else "info",
+                  f"Yerel ağ taramasına {'izin verildi' if trust else 'izin kaldırıldı'}: {key.split('|')[0]} ({nic})")
+    return {"ok": True}
+
+
+def post_lan_upnp(b):
+    r = _upnp_check()
+    return {"ok": True, "router": r["router"], "n": len(r["mappings"]), "error": r["error"]}
+
+
+def _oui_download():
+    dl = LAN["oui_dl"]
+    try:
+        n = lanwatch.download_oui(OUI.folder)
+        OUI.load()
+        dl.update(state="ok", msg=f"Üretici listesi güncellendi ({n} kayıt)")
+        MON.add_event("action", "info", dl["msg"])
+    except Exception as e:
+        dl.update(state="err", msg=f"İndirilemedi: {e}")
+
+
+def post_oui_download(b):
+    if LAN["oui_dl"]["state"] == "run":
+        return {"ok": False, "error": "İndirme zaten sürüyor"}
+    LAN["oui_dl"].update(state="run", msg="İndiriliyor…")
+    threading.Thread(target=_oui_download, daemon=True).start()
+    return {"ok": True}
 
 
 GET_ROUTES = {
@@ -4483,7 +4714,7 @@ GET_ROUTES = {
     "/api/network": api_network, "/api/security": api_security, "/api/scan": api_scan_status,
     "/api/drives": api_drives, "/api/token": lambda q: {"token": TOKEN}, "/api/ping": lambda q: {"app": "gozcu"}, "/api/tray": lambda q: {"on": TRAY is not None, "ok": bool(TRAY and TRAY.ok), "status": TRAY.status if TRAY else "kapalı", "tip": tray_tip()}, "/api/suppress": api_suppress, "/api/trustports": api_trustports, "/api/alerts": api_alerts, "/api/alerthistory": api_alerthistory, "/api/autostart": api_autostart, "/api/baseline": api_baseline,
     "/api/cleanup": api_cleanup,
-    "/api/settings": api_settings, "/api/addr": api_addr, "/api/prochist": api_prochist, "/api/summary": api_summary, "/api/hosts": api_hosts, "/api/reshist": api_reshist, "/api/version": api_version, "/api/geo": api_geo,
+    "/api/settings": api_settings, "/api/lan": api_lan, "/api/addr": api_addr, "/api/prochist": api_prochist, "/api/summary": api_summary, "/api/hosts": api_hosts, "/api/reshist": api_reshist, "/api/version": api_version, "/api/geo": api_geo,
     "/api/thermal": lambda q: THERMAL.summary(points=int((q.get("points") or ["720"])[0])) if THERMAL is not None else {"status": "yok"},
 }
 POST_ROUTES = {
@@ -4493,6 +4724,8 @@ POST_ROUTES = {
     "/api/suspend": post_suspend, "/api/priority": post_priority, "/api/baseline/save": post_baseline_save,
     "/api/cleanup": post_cleanup,
     "/api/settings": post_settings, "/api/update/check": post_update_check, "/api/update/install": post_update_install, "/api/notify/summary": post_summary_send, "/api/addr/lookup": post_addr_lookup,
+    "/api/lan/meta": post_lan_meta, "/api/lan/forget": post_lan_forget, "/api/lan/sweep": post_lan_sweep, "/api/lan/ports": post_lan_ports,
+    "/api/lan/upnp": post_lan_upnp, "/api/lan/trust": post_lan_trust, "/api/oui/download": post_oui_download,
     "/api/hosts/block": post_hosts_block, "/api/hosts/unblock": post_hosts_unblock, "/api/hosts/line": post_hosts_line, "/api/geo/download": post_geo_download,
 }
 
@@ -4733,7 +4966,9 @@ def main():
         NOTIFY.start()
     if ADMIN and not (os.path.isdir(BACKUP_DIR) and any(_BK_RE.match(f) for f in os.listdir(BACKUP_DIR))):
         threading.Thread(target=lambda: fw_backup("ilk"), daemon=True).start()
+    threading.Thread(target=OUI.load, daemon=True).start()
     threading.Thread(target=_lan_watch, daemon=True).start()
+    threading.Thread(target=_upnp_loop, daemon=True).start()
     threading.Thread(target=_persist_watch_loop, daemon=True).start()
     MON.start()
     if THERMAL is not None:

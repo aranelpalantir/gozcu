@@ -121,6 +121,16 @@ _PUB = {}
 _CGNAT = ipaddress.ip_network("100.64.0.0/10")
 
 
+OWNER_REFRESH = 5.0        # baglanti sahibi tablosu en gec bu kadar sn'de bir yenilenir
+OWNER_MISS_REFRESH = 0.2  # tabloda olmayan baglanti icin en sik yenileme araligi
+OWNER_TTL = 120            # kapanmis baglantinin sahibi bu kadar sn hatirlanir (gec gelen olaylar icin)
+
+
+def _norm_ip(ip):
+    ip = ip.split("%")[0].lower()
+    return ip[7:] if ip.startswith("::ffff:") else ip
+
+
 def is_public(ip):
     v = _PUB.get(ip)
     if v is None:
@@ -184,6 +194,12 @@ class NetTrace:
         self.flows = {}   # (pid, proto, rip, rport, lport) -> [tx, rx, txn, rxn, first, last]
         self.locals = set()
         self.locals_t = 0
+        # Baglanti sahibi tablosu: ("TCP", lport, rip, rport) / ("UDP", lport) -> [pid, son_gorulme]
+        # ETW olayindaki PID guvenilmez: gonderim/alim cogu zaman cekirdekte baska bir islemin
+        # baglaminda islenir ve trafik o an calisan rastgele bir surece (conhost, cmd, audiodg...) yazilir.
+        self.owners = {}
+        self.owners_t = 0
+        self.reattributed = 0   # olay PID'i baglanti sahibiyle degistirilen olay sayisi
         self.total = [0, 0]
         self.rhist = {}   # pid -> deque[(giden/sn, gelen/sn)], 2 sn aralikli
         self.dns = deque(maxlen=5000)
@@ -294,6 +310,37 @@ class NetTrace:
         self.locals = s
         self.locals_t = time.time()
 
+    def _refresh_owners(self, now):
+        """Isletim sisteminin TCP/UDP tablolarindan her baglantinin sahibi olan PID'i okur (~2 ms)."""
+        self.owners_t = now
+        own = self.owners
+        try:
+            for c in psutil.net_connections("tcp"):
+                if c.pid and c.laddr and c.raddr:
+                    own[("TCP", c.laddr.port, _norm_ip(c.raddr.ip), c.raddr.port)] = [c.pid, now]
+            for c in psutil.net_connections("udp"):
+                if c.pid and c.laddr:
+                    own[("UDP", c.laddr.port)] = [c.pid, now]
+        except Exception:
+            return
+        if len(own) > 4000:
+            for k in [k for k, v in own.items() if now - v[1] > OWNER_TTL]:
+                del own[k]
+
+    def _owner(self, proto, lport, rip, rport, now):
+        """Baglantinin gercek sahibi PID; bulunamazsa None (olay PID'i kullanilir)."""
+        k = ("TCP", lport, _norm_ip(rip), rport) if proto == "TCP" else ("UDP", lport)
+        if now - self.owners_t >= OWNER_REFRESH:
+            self._refresh_owners(now)
+        v = self.owners.get(k)
+        if v is None and now - self.owners_t >= OWNER_MISS_REFRESH:
+            # yeni acilmis baglanti: tabloyu hemen yenile
+            self._refresh_owners(now)
+            v = self.owners.get(k)
+        if v is None or now - v[1] > OWNER_TTL:
+            return None
+        return v[0]
+
     def _on_dns(self, rec):
         d = ctypes.string_at(rec.UserData, rec.UserDataLength)
         name, off = _ustr(d, 0)
@@ -356,6 +403,10 @@ class NetTrace:
                 lip, lport, rip, rport = dip, dp, sip, sp
             else:
                 lip, lport, rip, rport = sip, sp, dip, dp
+            owner = self._owner(proto, lport, rip, rport, now)
+            if owner and owner != pid:
+                pid = owner
+                self.reattributed += 1
             with self.lock:
                 self.row_id += 1
                 self.rows.append({"id": self.row_id, "t": now, "pid": pid, "proto": proto, "dir": direction,

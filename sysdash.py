@@ -1758,6 +1758,10 @@ def reg_get(hive, key, name, default=None):
         return default
 
 
+def dt_txt(t):
+    return time.strftime("%d.%m %H:%M", time.localtime(t))
+
+
 def security_checks():
     checks = []
 
@@ -1870,6 +1874,33 @@ def security_checks():
                 else "Özel yönlendirme yok.")
     except OSError as e:
         add("hosts", "hosts dosyası", "info", f"Okunamadı: {e}")
+
+    try:      # başarısız oturum açma denemeleri (logons modülü dosyanın aşağısında içe aktarılır)
+        lg = LOGONS.summary()
+        if lg["status"] != "ok":
+            add("logon", "Oturum açma denemeleri", "info", lg["status"])
+        else:
+            rdp = "; ".join(f'{dt_txt(r["t"])} {r["user"]} ← {r["ip"]}' for r in lg["rdp"][:3])
+            add("logon", "Oturum açma denemeleri", "warn" if lg["fails_24h"] >= logons.SOURCE_HIGH else "ok",
+                (f"Son 24 saatte {lg['fails_24h']} başarısız deneme ({lg['sources']} kaynak)." if lg["fails_24h"] else "Son 24 saatte başarısız oturum açma yok.")
+                + (f" Son Uzak Masaüstü oturumları: {rdp}." if rdp else ""))
+    except Exception:
+        pass
+
+    try:      # fidye yazılımı erken uyarısı (ransom modülü dosyanın aşağısında içe aktarılır)
+        st = ransom_status()
+        ok_f = [f["label"] for f in st["folders"] if f["status"] == "ok"]
+        last = st["last"]
+        if last and time.time() - last["t"] < 86400 and last["level"] == "high":
+            add("ransom", "Fidye yazılımı erken uyarısı", "bad", f"Son 24 saatte şüpheli toplu değişiklik: {last['text']}.")
+        elif ok_f:
+            add("ransom", "Fidye yazılımı erken uyarısı", "ok",
+                f"{', '.join(ok_f)} izleniyor. Otomatik askıya alma {'açık' if st['suspend'] else 'kapalı (Ayarlar)'}.")
+        elif st["folders"]:
+            add("ransom", "Fidye yazılımı erken uyarısı", "warn", "Kişisel klasörler izlenemiyor: " +
+                "; ".join(f"{f['label']}: {f['status']}" for f in st["folders"]))
+    except Exception:
+        pass
 
     try:      # Wi-Fi şifreleme türü (lanwatch dosyanın aşağısında içe aktarılır; bu işlev çağrıldığında yüklenmiştir)
         for w in CACHE["wifi"].get()[0] or []:
@@ -2951,7 +2982,7 @@ def api_startup(q):
     force = q.get("force", ["0"])[0] == "1"
     part = q.get("part", [""])[0]
     if part:
-        if part not in ("startup", "tasks", "services"):
+        if part not in ("startup", "tasks", "services", "programs"):
             return {"error": "Geçersiz başlangıç sekmesi"}
         rows, err = CACHE[part].get(force)
         return {"rows": rows, "err": err}
@@ -4083,9 +4114,69 @@ def post_cleanup(b):
 # ---- Kalıcılık izleme (başlangıç öğesi / zamanlanmış görev / servis) ve hosts dosyası değişiklikleri
 import persist     # noqa: E402
 import hostsfile   # noqa: E402
+import certwatch   # noqa: E402
+import programs    # noqa: E402
+import logons      # noqa: E402
+import usbwatch    # noqa: E402
+CACHE["programs"] = Cached(programs.installed, 60)
+LOGONS = logons.LogonWatch()
+
+
+def _logon_loop():
+    time.sleep(45)
+    first = True
+    while True:
+        try:
+            if not ADMIN:
+                LOGONS.status = "yönetici gerekir (Windows güvenlik günlüğü)"
+            else:
+                window = 24 * 3600 if first else 15 * 60     # ilk turda son 24 saat (uyarısız özet), sonra son 15 dk
+                rows = ps_json(logons.PS_QUERY, timeout=90, env_extra={"GOZCU_MS": str(window * 1000)})
+                alerts, events = LOGONS.feed(rows)
+                if not first:
+                    for key, lvl, msg in alerts:
+                        MON.add_alert_cool(key, 1800, lvl, msg, name="oturum açma")
+                    for lvl, msg in events:
+                        MON.add_event("logon", lvl, msg)
+                LOGONS.status = "ok"
+                first = False
+        except Exception as e:
+            LOGONS.status = f"okunamadı: {e}"
+        time.sleep(60)
+
+
+USB = usbwatch.UsbWatch(os.path.join(APP_DIR, "usb_devices.json"))
+
+
+def _usb_loop():
+    while True:
+        try:
+            alerts, events = USB.check(usbwatch.keyboards(), usbwatch.removable_drives(psutil.disk_partitions(all=False)))
+            for key, lvl, msg in alerts:
+                MON.add_alert(key, lvl, msg, name="USB")
+            for lvl, msg in events:
+                MON.add_event("usb", lvl, msg)
+        except Exception:
+            traceback.print_exc()
+        time.sleep(4)
+
+
+def post_program_uninstall(b):
+    cmd, err = programs.uninstall_command(b.get("id"))
+    if err:
+        return {"ok": False, "error": err}
+    if b.get("dry"):
+        return {"ok": True, "cmd": cmd}
+    try:
+        programs.run_uninstall(cmd)
+    except OSError as e:
+        return {"ok": False, "error": f"Kaldırıcı başlatılamadı: {e}"}
+    MON.add_event("action", "warn", f"Program kaldırıcısı başlatıldı: {cmd[:200]}")
+    CACHE["programs"].t = 0
+    return {"ok": True, "cmd": cmd}
 PERSIST_FILE = os.path.join(APP_DIR, "persist_snapshot.json")
 PERSIST_SECS = 180
-PWATCH = {"snap": None, "hosts": None}     # son görüntü; Gözcü'nün kendi hosts değişiklikleri "hosts"u günceller
+PWATCH = {"snap": None, "hosts": None, "certs": None, "progs": None}   # son görüntüler
 _hosts_lock = threading.Lock()
 
 
@@ -4138,6 +4229,8 @@ def _persist_watch_loop():
             saved = json.load(f)
         PWATCH["snap"] = saved.get("snap") or None
         PWATCH["hosts"] = set(saved["hosts"]) if isinstance(saved.get("hosts"), list) else None
+        PWATCH["certs"] = saved.get("certs") if isinstance(saved.get("certs"), dict) else None
+        PWATCH["progs"] = saved.get("progs") if isinstance(saved.get("progs"), dict) else None
         closed = True
     except (OSError, ValueError, KeyError, TypeError):
         pass
@@ -4162,12 +4255,38 @@ def _persist_watch_loop():
                         PWATCH["hosts"] = _hosts_report(PWATCH["hosts"], entries, closed)
             except OSError:
                 pass
+            try:      # güvenilir kök sertifikalar
+                certs = certwatch.snapshot()
+                if PWATCH["certs"] is not None:
+                    alerts, events = certwatch.diff(PWATCH["certs"], certs, closed)
+                    for key, lvl, msg in alerts:
+                        MON.add_alert(key, lvl, msg, name="kök sertifika")
+                    for lvl, msg in events:
+                        MON.add_event("persist", lvl, msg)
+                PWATCH["certs"] = certs
+            except Exception:
+                traceback.print_exc()
+            try:      # yeni kurulan / kaldırılan programlar (bilgi olayı)
+                progs, err = CACHE["programs"].get(True)
+                if not err:
+                    cur_p = {p["id"]: f'{p["name"]} {p["version"]}'.strip() for p in progs}
+                    if PWATCH["progs"] is not None:
+                        for k in sorted(cur_p.keys() - PWATCH["progs"].keys()):
+                            pub = next((p["publisher"] for p in progs if p["id"] == k), "")
+                            MON.add_event("persist", "info" if pub else "warn",
+                                          f"Program kuruldu{' (Gözcü kapalıyken)' if closed else ''}: {cur_p[k]}"
+                                          + (f" — {pub}" if pub else " — yayımcı bilgisi yok"))
+                        for k in sorted(PWATCH["progs"].keys() - cur_p.keys()):
+                            MON.add_event("persist", "info", f"Program kaldırıldı: {PWATCH['progs'][k]}")
+                    PWATCH["progs"] = cur_p
+            except Exception:
+                traceback.print_exc()
             closed = False
             try:
                 tmp = PERSIST_FILE + ".tmp"
                 with open(tmp, "w", encoding="utf-8") as f:
-                    json.dump({"t": time.time(), "snap": PWATCH["snap"], "hosts": sorted(PWATCH["hosts"] or [])}, f,
-                              ensure_ascii=False)
+                    json.dump({"t": time.time(), "snap": PWATCH["snap"], "hosts": sorted(PWATCH["hosts"] or []),
+                               "certs": PWATCH["certs"], "progs": PWATCH["progs"]}, f, ensure_ascii=False)
                 os.replace(tmp, PERSIST_FILE)
             except OSError:
                 pass
@@ -4444,6 +4563,166 @@ def post_addr_lookup(b):
         return {"ok": False, "error": str(e)}
     MON.add_event("action", "info", f"Adres sorgusu ({ADDR_TOOLS[tool]}): {val}")
     return {"ok": True, "tool": tool, "data": data}
+
+
+# ---- Fidye yazılımı erken uyarısı: kişisel klasörlerdeki toplu değişiklik örüntüleri
+import ransom   # noqa: E402
+RANSOM = {"det": ransom.Detector(), "watches": [], "last": None}
+# Toplu dosya okuyan / yazan ama sorumlu olamayacak sistem işlemleri (virüs tarayıcı, dizin oluşturucu)
+RANSOM_IGNORE = {"msmpeng.exe", "searchindexer.exe", "searchprotocolhost.exe", "searchfilterhost.exe", "system", "registry",
+                 "memory compression", "mpdefendercoreservice.exe", "nissrv.exe"}
+NO_AUTO_SUSPEND = {"explorer.exe", "svchost.exe", "onedrive.exe", "dropbox.exe", "googledrivefs.exe"}
+
+
+def _ransom_suspect():
+    """Sorumlu işlem tahmini: önce değişen dosyaları o an tutan programlar, yoksa en çok disk kullanan program."""
+    paths = RANSOM["det"].recent_paths(20)
+    try:
+        rows = lockfile.lockers(paths) if paths else []
+    except OSError:
+        rows = []
+    procs = MON.snapshot.get("procs", {})
+    for r in rows:
+        pr = procs.get(r["pid"]) or {}
+        name = (pr.get("name") or r["app"] or "").lower()
+        if r["pid"] not in (0, 4, os.getpid()) and name not in RANSOM_IGNORE and r["type"] not in (3, 1000):
+            return {"pid": r["pid"], "name": pr.get("name") or r["app"], "exe": pr.get("exe", ""), "how": "değişen dosyaları tutuyor"}
+    cands = [p for p in procs.values() if p["name"].lower() not in RANSOM_IGNORE and p["pid"] not in (0, 4, os.getpid())
+             and p["name"].lower() not in PROTECTED]
+    top = max(cands, key=lambda p: p.get("io", 0), default=None)
+    if top and top.get("io", 0) > 512 * 1024:
+        return {"pid": top["pid"], "name": top["name"], "exe": top.get("exe", ""), "how": "şu an en çok disk kullanan program"}
+    return None
+
+
+def _ransom_check():
+    v = RANSOM["det"].verdict()
+    if not v:
+        return None
+    sus = _ransom_suspect()
+    suspended = False
+    if (v["level"] == "high" and sus and SETTINGS.get("ransom_suspend") and sus["name"].lower() not in NO_AUTO_SUSPEND
+            and sus["name"].lower() not in PROTECTED):
+        try:
+            psutil.Process(sus["pid"]).suspend()
+            suspended = True
+            MON.add_event("action", "warn", f"Fidye yazılımı şüphesiyle askıya alındı: {sus['name']} (PID {sus['pid']})",
+                          pid=sus["pid"], name=sus["name"])
+        except psutil.Error:
+            pass
+    who = (f" Olası sorumlu: {sus['name']} (PID {sus['pid']}, {sus['how']})." if sus else " Sorumlu işlem belirlenemedi.")
+    act = (" İşlem otomatik olarak askıya alındı; işlem ayrıntısından sonlandırabilir ya da devam ettirebilirsiniz." if suspended else
+           " Tanımıyorsanız hemen askıya alın ya da sonlandırın ve interneti kesin." if v["level"] == "high" else
+           " Bir eşitleme / yedekleme programıysa bu uyarıyı susturabilirsiniz.")
+    msg = (("FİDYE YAZILIMI ŞÜPHESİ: " if v["level"] == "high" else "Kişisel klasörlerde toplu değişiklik: ") + v["text"]
+           + (f" (ör. {', '.join(v['examples'])})" if v["examples"] else "") + "." + who + act)
+    MON.add_alert_cool(("ransom", v["kind"], (sus or {}).get("name", "")), 900, v["level"], msg,
+                       name=(sus or {}).get("name") or "fidye", pid=(sus or {}).get("pid"))
+    RANSOM["last"] = {"t": time.time(), "level": v["level"], "text": v["text"], "suspect": sus, "suspended": suspended}
+    RANSOM["det"].reset()
+    return RANSOM["last"]
+
+
+def _ransom_start():
+    det = RANSOM["det"]
+    for label, path in ransom.user_folders():
+        w = ransom.FolderWatch(path, det.feed)
+        w.label = label
+        w.start()
+        RANSOM["watches"].append(w)
+    while True:
+        try:
+            _ransom_check()
+        except Exception:
+            traceback.print_exc()
+        time.sleep(3)
+
+
+def ransom_status():
+    ws = RANSOM["watches"]
+    return {"folders": [{"label": getattr(w, "label", ""), "path": w.path, "status": w.status, "overflows": w.overflows} for w in ws],
+            "suspend": SETTINGS.get("ransom_suspend"), "last": RANSOM["last"]}
+
+
+# ---- Silinemeyen dosyalar: kilitleyen programlar ve güvenli silme
+import lockfile   # noqa: E402
+
+
+def _lock_protected():
+    return [APP_DIR, sys.executable if FROZEN else SCRIPT_DIR]
+
+
+def _lock_info(path):
+    why = lockfile.refusal(path, _lock_protected())
+    if why:
+        return None, why
+    path = os.path.abspath(path)
+    if not os.path.exists(path):
+        return None, "Böyle bir dosya ya da klasör yok"
+    files, cut = lockfile.files_under(path)
+    try:
+        rows = lockfile.lockers(files) if files else []
+    except OSError as e:
+        return None, f"Kilitler okunamadı: {e}"
+    procs = MON.snapshot.get("procs", {})
+    out = []
+    for r in rows:
+        pr = procs.get(r["pid"]) or {}
+        name = pr.get("name") or r["app"]
+        r.update(name=name, exe=pr.get("exe", ""),
+                 protected=r["type"] in (3, 1000) or r["pid"] in (0, 4, os.getpid()) or str(name).lower() in PROTECTED)
+        out.append(r)
+    return {"path": path, "is_dir": os.path.isdir(path), "files": len(files), "cut": cut, "lockers": out,
+            "recycle": lockfile.has_recycle_bin(path), "admin": ADMIN}, ""
+
+
+def post_locks(b):
+    info, err = _lock_info(str(b.get("path") or "").strip().strip('"'))
+    return {"ok": False, "error": err} if err else {"ok": True, **info}
+
+
+def post_locks_delete(b):
+    path = str(b.get("path") or "").strip().strip('"')
+    mode = b.get("mode")
+    info, err = _lock_info(path)
+    if err:
+        return {"ok": False, "error": err}
+    path = info["path"]
+    if mode == "reboot":
+        need_admin()
+        ok, n, err = lockfile.delete_on_reboot(path)
+        if ok:
+            MON.add_event("action", "warn", f"Yeniden başlatınca silinecek: {path} ({n} öğe)")
+        return {"ok": ok, "error": err, "n": n}
+    if mode != "recycle":
+        return {"ok": False, "error": "Bilinmeyen silme türü"}
+    closed = []
+    if info["lockers"]:
+        if not b.get("close"):
+            return {"ok": False, "error": "Dosya kullanımda; önce onu tutan programlar kapatılmalı", "lockers": info["lockers"]}
+        hard = [r for r in info["lockers"] if r["protected"]]
+        if hard:
+            return {"ok": False, "error": f"{hard[0]['name']} ({hard[0]['type_name']}) kullanıyor; bu kapatılamaz. "
+                                          "“Yeniden başlatınca sil” seçeneğini kullanın."}
+        for r in info["lockers"]:
+            try:
+                p = psutil.Process(r["pid"])
+                p.terminate()
+                try:
+                    p.wait(4)
+                except psutil.TimeoutExpired:
+                    p.kill()
+                closed.append(r["name"])
+                MON.add_event("action", "warn", f"Dosyayı kullandığı için kapatıldı: {r['name']} (PID {r['pid']}) — {path}",
+                              pid=r["pid"], name=r["name"])
+            except psutil.NoSuchProcess:
+                pass
+            except psutil.AccessDenied:
+                return {"ok": False, "error": f"{r['name']} kapatılamadı (yönetici gerekli olabilir)"}
+    ok, err = lockfile.to_recycle_bin(path)
+    if ok:
+        MON.add_event("action", "warn", f"Geri Dönüşüm Kutusu'na taşındı: {path}")
+    return {"ok": ok, "error": err, "closed": closed}
 
 
 # ---- Yerel ağ: cihaz envanteri, üretici, ağ geçidi taklidi, UPnP, tarama
@@ -4725,7 +5004,8 @@ POST_ROUTES = {
     "/api/cleanup": post_cleanup,
     "/api/settings": post_settings, "/api/update/check": post_update_check, "/api/update/install": post_update_install, "/api/notify/summary": post_summary_send, "/api/addr/lookup": post_addr_lookup,
     "/api/lan/meta": post_lan_meta, "/api/lan/forget": post_lan_forget, "/api/lan/sweep": post_lan_sweep, "/api/lan/ports": post_lan_ports,
-    "/api/lan/upnp": post_lan_upnp, "/api/lan/trust": post_lan_trust, "/api/oui/download": post_oui_download,
+    "/api/lan/upnp": post_lan_upnp, "/api/locks": post_locks, "/api/locks/delete": post_locks_delete,
+    "/api/programs/uninstall": post_program_uninstall, "/api/lan/trust": post_lan_trust, "/api/oui/download": post_oui_download,
     "/api/hosts/block": post_hosts_block, "/api/hosts/unblock": post_hosts_unblock, "/api/hosts/line": post_hosts_line, "/api/geo/download": post_geo_download,
 }
 
@@ -4840,6 +5120,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             self.send_json(fn(parse_qs(u.query)))
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            return          # tarayıcı isteği yarıda kesti (sayfa yenilendi / kapandı)
         except Exception as e:
             traceback.print_exc()
             self.send_json({"error": str(e)}, 500)
@@ -4867,6 +5149,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body = json.loads(raw or b"{}")
             self.send_json(fn(body))
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            return
         except PermissionError as e:
             self.send_json({"ok": False, "error": str(e)})
         except Exception as e:
@@ -4967,6 +5251,9 @@ def main():
     if ADMIN and not (os.path.isdir(BACKUP_DIR) and any(_BK_RE.match(f) for f in os.listdir(BACKUP_DIR))):
         threading.Thread(target=lambda: fw_backup("ilk"), daemon=True).start()
     threading.Thread(target=OUI.load, daemon=True).start()
+    threading.Thread(target=_ransom_start, daemon=True).start()
+    threading.Thread(target=_logon_loop, daemon=True).start()
+    threading.Thread(target=_usb_loop, daemon=True).start()
     threading.Thread(target=_lan_watch, daemon=True).start()
     threading.Thread(target=_upnp_loop, daemon=True).start()
     threading.Thread(target=_persist_watch_loop, daemon=True).start()

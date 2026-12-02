@@ -18,6 +18,7 @@ persist_snapshot.json
 pin.json
 summary_state.json
 lan_devices.json
+usb_devices.json
 backups/
 *.tmp
 *.bak

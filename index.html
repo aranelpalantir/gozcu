@@ -172,6 +172,8 @@ details.fwf[open] summary::before{content:"▾ "}
 .mdl-in{width:100%;box-sizing:border-box;margin-top:12px}
 .mdl-lb{display:block;margin-top:12px;color:var(--muted);font-size:12px}
 .mdl-lb .mdl-in{margin-top:4px;color:var(--text)}
+.mdl-cb-row{display:flex;gap:8px;align-items:flex-start;margin-top:14px;font-size:12.5px;color:var(--text);cursor:pointer}
+.mdl-cb-row .mdl-in{width:auto;margin:2px 0 0;flex:none}
 .mdl-a{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
 .mdl-a button{padding:6px 16px}
 .mdl-a .danger{background:#4a1716;border-color:#7a2624;color:#ffb4ae}
@@ -497,11 +499,12 @@ kbd{font:11px var(--mono);background:var(--panel2);border:1px solid var(--border
 
     <!-- BAŞLANGIÇ -->
     <section class="page" id="p-startup">
-      <div class="subtabs" id="sttabs"><a data-t="st" class="on">Başlangıç öğeleri</a><a data-t="tk">Zamanlanmış görevler</a><a data-t="sv">Servisler</a></div>
+      <div class="subtabs" id="sttabs"><a data-t="st" class="on">Başlangıç öğeleri</a><a data-t="tk">Zamanlanmış görevler</a><a data-t="sv">Servisler</a><a data-t="pg">Yüklü programlar</a></div>
       <div class="toolbar">
         <input type="search" id="stq" placeholder="Ara…">
         <label class="chk" id="stmsl" hidden><input type="checkbox" id="stms"> Microsoft öğelerini de göster</label>
         <label class="chk" id="strunl" hidden><input type="checkbox" id="strun"> Sadece çalışanlar</label>
+        <label class="chk" id="pgnewl" hidden><input type="checkbox" id="pgnew"> Yalnızca son 7 günde kurulanlar</label>
         <select id="svstart" title="Başlangıç türüne göre süz" hidden><option value="">Başlangıç: tümü</option><option value="automatic">Otomatik</option><option value="manual">El ile</option><option value="disabled">Devre dışı</option></select>
         <span class="muted" id="svadmin" hidden>Servisleri yönetmek için yönetici modu gerekir.</span>
         <span class="grow"></span><span class="count" id="stcount"></span>
@@ -516,6 +519,14 @@ kbd{font:11px var(--mono);background:var(--panel2);border:1px solid var(--border
       <div class="card" style="margin-top:14px"><h3>Temizlik önerileri <span class="r"><button class="sm" id="cleanreload">Yeniden hesapla</button></span></h3>
         <div id="cleanlist"><div class="muted">Hesaplanıyor…</div></div>
         <div class="muted" style="font-size:12px;margin-top:8px">Yalnızca bilinen geçici/önbellek klasörleri listelenir; “Temizle” <b>1 günden eski</b> dosyaları siler (kullanımdaki dosyalar atlanır). Kişisel dosyalarınıza dokunulmaz.</div></div>
+      <div class="card" style="margin-top:14px"><h3>Silinemeyen dosya ya da klasör <span class="r muted">“dosya kullanımda” hatası</span></h3>
+        <div class="toolbar" style="margin:0">
+          <input id="lockpath" placeholder="Yol, ör. C:\Users\…\Downloads\dosya.zip" style="flex:1;min-width:260px" spellcheck="false" autocomplete="off">
+          <button class="primary" id="lockgo">Kim kullanıyor?</button>
+        </div>
+        <div class="muted" style="font-size:12px;margin-top:6px">Yolu kopyalamak için Dosya Gezgini'nde öğeye sağ tıklayıp “Yol olarak kopyala”yı seçin. Silme, dosyayı Geri Dönüşüm Kutusu'na taşır (geri alınabilir).</div>
+        <div id="lockout"></div>
+      </div>
       <div class="card" style="margin-top:14px">
         <h3>Büyük dosya taraması</h3>
         <div class="toolbar" style="margin:0">
@@ -591,7 +602,7 @@ function uiAsk(o){ return new Promise(res=>{
   document.body.appendChild(ov);
   const inp=ov.querySelector(".mdl-in");
   const done=v=>{ document.removeEventListener("keydown",key,true); ov.remove(); _mdlOpen=false; try{ prev&&prev.focus&&prev.focus(); }catch(e){} res(v); };
-  const ok=()=>{ if(o.inputs){ const r={choice}; ov.querySelectorAll(".mdl-in").forEach(x=>r[x.dataset.k]=x.value); return done(r); }
+  const ok=()=>{ if(o.inputs){ const r={choice}; ov.querySelectorAll(".mdl-in").forEach(x=>r[x.dataset.k]=x.type==="checkbox"?x.checked:x.value); return done(r); }
     done(choices?choice:inp?inp.value:true); };
   function key(e){ if(e.key==="Escape"){ e.preventDefault(); e.stopPropagation(); done(null); }
     else if(e.key==="Enter" && !(e.target.closest&&e.target.closest(".mdl-c"))){ e.preventDefault(); e.stopPropagation(); ok(); }
@@ -668,10 +679,11 @@ $("#setbtn").onclick = async()=>{
   const r=await uiAsk({title:"Ayarlar",ok:"Kaydet",inputs:[],
     text:"Otomatik uyarıların eşikleri. Değerler bu bilgisayarda (settings.json) saklanır ve hemen geçerli olur.",
     html:`<div style="display:grid;grid-template-columns:1fr 1fr;gap:0 14px">`+F.map(([k,l])=>`<label class="mdl-lb">${esc(l)}<input class="mdl-in" data-k="${k}" type="number" min="${sp[k].min}" max="${sp[k].max}" value="${esc(v[k])}" title="Varsayılan ${sp[k].default} · ${sp[k].min}–${sp[k].max}"></label>`).join("")+`</div>`+
+      `<label class="mdl-cb-row"><input type="checkbox" class="mdl-in" data-k="ransom_suspend" ${v.ransom_suspend?"checked":""}><span><b>Fidye yazılımı şüphesinde sorumlu işlemi otomatik askıya al.</b> <span class="muted">Yalnızca yüksek öncelikli şüphede ve sorumlu işlem belirlenebildiyse. Yanlışlıkla askıya alınan bir programı işlem ayrıntısından devam ettirebilirsiniz.</span></span></label>`+
       (EXE?`<div class="mdl-lb" style="margin-top:16px">Yeni sürüm denetimi — açıksa günde bir kez GitHub'a bakılır; hiçbir şey kendiliğinden indirilmez.</div>`:""),
     choices:EXE?[{label:"Kapalı (yalnızca elle)",value:"off"},{label:"Günde bir denetle",value:"on"}]:null,choice:v.update_check?"on":"off"});
   if(r===null) return;
-  const body=EXE?{update_check:r.choice==="on"}:{}; F.forEach(([k])=>{ if(String(r[k]).trim()!=="") body[k]=+r[k]; });
+  const body=EXE?{update_check:r.choice==="on"}:{}; body.ransom_suspend=!!r.ransom_suspend; F.forEach(([k])=>{ if(String(r[k]).trim()!=="") body[k]=+r[k]; });
   const x=await post("/api/settings",body);
   if(!x.ok){ toast(x.error||"Kaydedilemedi",1); return; }
   const fixed=F.filter(([k])=>body[k]!=null && +x.values[k]!==+body[k]).map(([k,l])=>`${l.split(" (")[0]}: ${x.values[k]}`);
@@ -1263,7 +1275,7 @@ $("#portkpis").addEventListener("click",e=>{ const c=e.target.closest("[data-rea
 ["#portq","#portreach","#portbind","#porttcp"].forEach(s=>$(s).addEventListener("input",renderPorts));
 
 /* ================= CANLI AKIŞ ================= */
-const EVK = {alert:["Uyarı","bad"],listen:["Port açıldı","warn"],unlisten:["Port kapandı",""],conn_out:["Giden bağ.","info"],conn_in:["Gelen bağ.","vio"],proc_start:["İşlem başladı","ok"],proc_end:["İşlem bitti",""],action:["Kullanıcı eylemi","info"],fwchange:["Güvenlik duvarı","warn"],persist:["Kalıcılık","warn"],hosts:["hosts dosyası","warn"]};
+const EVK = {alert:["Uyarı","bad"],listen:["Port açıldı","warn"],unlisten:["Port kapandı",""],conn_out:["Giden bağ.","info"],conn_in:["Gelen bağ.","vio"],proc_start:["İşlem başladı","ok"],proc_end:["İşlem bitti",""],action:["Kullanıcı eylemi","info"],fwchange:["Güvenlik duvarı","warn"],persist:["Kalıcılık","warn"],hosts:["hosts dosyası","warn"],usb:["USB","info"],logon:["Oturum açma","warn"]};
 const EVON = new Set(["alert","listen","unlisten","conn_out","conn_in","proc_start","proc_end","action"]);
 let EVENTS=[], EVLAST=0, EVCUT=0;
 $("#evchips").innerHTML = Object.entries(EVK).map(([k,[l]])=>`<span class="chip on" data-k="${k}">${l} <span class="dim" id="evn-${k}"></span></span>`).join("");
@@ -1497,6 +1509,28 @@ document.addEventListener("click",async e=>{
 
 /* ================= GÜVENLİK DUVARI ================= */
 let FWDATA=null;
+/* ---------- silinemeyen dosyalar ---------- */
+async function lockCheck(){ const path=$("#lockpath").value.trim(); if(!path) return; const out=$("#lockout"); out.innerHTML='<div class="prog" style="margin-top:12px"><i></i></div>';
+  const r=await post("/api/locks",{path}); if(!r.ok){ out.innerHTML=`<div class="empty bad">${esc(r.error)}</div>`; return; }
+  const L=r.lockers, hard=L.filter(x=>x.protected);
+  let h=`<div class="sect">${r.is_dir?"Klasör":"Dosya"} <span class="muted" style="font-weight:400">${esc(r.path)}${r.is_dir?` · ${r.files}${r.cut?"+":""} dosyaya bakıldı`:""}</span></div>`;
+  h+= L.length ? `<div class="list">${L.map(x=>`<div class="li ${x.protected?"":"click"}" ${x.pid?`data-pid="${x.pid}"`:""} style="cursor:pointer"><div style="white-space:normal"><b>${esc(x.name)}</b> <span class="dim">PID ${x.pid}</span> <span class="muted">${esc(x.type_name)}${x.service?" · "+esc(x.service):""}</span></div>${x.protected?'<span class="tag warn">kapatılamaz</span>':'<span class="tag">kapatılabilir</span>'}</div>`).join("")}</div>`
+    : `<div class="empty ok">Şu an hiçbir program kullanmıyor${r.is_dir?" (bakılan dosyalarda)":""}.</div>`;
+  h+=`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">`+
+    (r.recycle && !hard.length ? `<button class="sm danger" id="lockdel">${L.length?"Programları kapat ve Geri Dönüşüm Kutusu'na taşı":"Geri Dönüşüm Kutusu'na taşı"}</button>` : "")+
+    `<button class="sm" id="lockboot" ${r.admin?"":"disabled title=\"Yönetici gerekir\""}>Yeniden başlatınca sil</button></div>`+
+    (!r.recycle?`<div class="muted" style="font-size:12px;margin-top:6px">Bu sürücüde Geri Dönüşüm Kutusu yok; Gözcü burada doğrudan silmez.</div>`:"")+
+    (hard.length?`<div class="muted" style="font-size:12px;margin-top:6px">Bir Windows servisi ya da sistem işlemi kullanıyor; kapatılamaz. Yeniden başlatınca silme, Windows açılırken bu programlar başlamadan siler.</div>`:"");
+  out.innerHTML=h;
+  out.querySelectorAll("[data-pid]").forEach(el=>el.onclick=()=>openProc(+el.dataset.pid));
+  const del=$("#lockdel"); if(del) del.onclick=async()=>{
+    if(!await uiConfirm(`${r.path}\n\n${L.length?`Şu programlar kapatılacak (kaydedilmemiş işleri kaybolabilir): ${L.map(x=>x.name).join(", ")}\n\n`:""}Ardından ${r.is_dir?"klasör":"dosya"} Geri Dönüşüm Kutusu'na taşınacak; oradan geri alabilirsiniz.`,{title:"Taşı",ok:L.length?"Kapat ve taşı":"Taşı",danger:true})) return;
+    const x=await post("/api/locks/delete",{path:r.path,mode:"recycle",close:L.length>0}); x.ok?toast("Geri Dönüşüm Kutusu'na taşındı"+(x.closed&&x.closed.length?` (${x.closed.join(", ")} kapatıldı)`:"")):toast(x.error,1); lockCheck(); };
+  $("#lockboot").onclick=async()=>{
+    if(!await uiConfirm(`${r.path}\n\nBir sonraki yeniden başlatmada Windows açılırken kalıcı olarak silinecek. Bu silme Geri Dönüşüm Kutusu'na gitmez ve geri alınamaz.`,{title:"Yeniden başlatınca sil",ok:"İşaretle",danger:true})) return;
+    const x=await post("/api/locks/delete",{path:r.path,mode:"reboot"}); x.ok?toast(`${x.n} öğe yeniden başlatınca silinecek`):toast(x.error,1); };
+}
+$("#lockgo").onclick=lockCheck; $("#lockpath").addEventListener("keydown",e=>{ if(e.key==="Enter") lockCheck(); });
 /* ---------- yerel ağ: envanter, ağ geçidi, UPnP, tarama, port denetimi ---------- */
 let LAN=null, LANPOLL=null;
 const ipKey = ip => String(ip||"").split(".").map(x=>x.padStart(3,"0")).join(".");
@@ -1807,7 +1841,7 @@ async function loadNet(force){
 }
 
 /* ================= BAŞLANGIÇ ================= */
-const STPARTS={st:"startup",tk:"tasks",sv:"services"}, STDATA={}, STLOAD={};
+const STPARTS={st:"startup",tk:"tasks",sv:"services",pg:"programs"}, STDATA={}, STLOAD={};
 let STT="st", svcBusy=null;
 $$("#sttabs a").forEach(a=>a.onclick=()=>{
   $$("#sttabs a").forEach(x=>x.classList.toggle("on",x===a));
@@ -1840,7 +1874,8 @@ async function toggleStartup(i){ const r=STDATA.startup?.rows?.[i]; if(!r) retur
   if(res.ok){ toast(`${r.name} ${r.enabled?"devre dışı bırakıldı":"etkinleştirildi"}`); loadStartup(true,"startup"); } else toast(res.error,1); }
 window.toggleStartup=toggleStartup;
 function renderStartup(){
-  $("#stmsl").hidden = STT==="st";
+  $("#stmsl").hidden = STT==="st"||STT==="pg";
+  $("#pgnewl").hidden = STT!=="pg";
   $("#strunl").hidden = STT!=="sv";
   $("#svstart").hidden = STT!=="sv";
   $("#svadmin").hidden = STT!=="sv"||ADMIN;
@@ -1864,6 +1899,17 @@ function renderStartup(){
   } else if(STT==="tk"){ const rows=all.filter(r=>(ms||!r.ms)&&(!q||(r.name+r.path+r.run+r.author).toLowerCase().includes(q)));
     n=table($("#sttable"),"tk",[{k:"state",l:"Durum",f:r=>`<span class="tag ${r.state==="Running"?"ok":""}">${esc(r.state)}</span>`},{k:"name",l:"Görev",f:r=>`<b>${esc(r.name)}</b>`},
       {k:"path",l:"Klasör",f:r=>`<span class="muted">${esc(r.path)}</span>`},{k:"trig",l:"Tetikleyici"},{k:"author",l:"Yazar",f:r=>esc(r.author||"")},{k:"run",l:"Çalıştırılan",f:r=>`<span class="mono muted">${esc(r.run)}</span>`,t:r=>r.run}],rows,{sort:"name",desc:false});
+  } else if(STT==="pg"){ const nw=$("#pgnew").checked, wk=Date.now()/1000-7*86400;
+    const rows=all.filter(r=>(!nw||r.installed>=wk)&&(!q||(r.name+r.publisher+r.version+r.location).toLowerCase().includes(q)));
+    n=table($("#sttable"),"pg",[
+      {k:"name",l:"Program",cls:"cap",f:r=>`<b>${esc(r.name)}</b>${r.installed>=wk?' <span class="tag info">yeni</span>':""}`+(r.location?`<span class="sub mono" title="${esc(r.location)}">${esc(r.location)}</span>`:"")},
+      {k:"version",l:"Sürüm",f:r=>`<span class="mono muted">${esc(r.version)}</span>`},
+      {k:"publisher",l:"Yayımcı",f:r=>r.publisher?esc(r.publisher):'<span class="warn" title="Program yayımcı bilgisi bildirmiyor">bilinmiyor</span>'},
+      {k:"installed",l:"Kurulma",s:r=>r.installed,f:r=>r.installed?`<span class="muted">${dt(r.installed).slice(0,10)}</span>`:"–"},
+      {k:"size",l:"Boyut",num:1,s:r=>r.size,f:r=>r.size?bytes(r.size):"–"},
+      {k:"scope",l:"Kapsam",f:r=>`<span class="muted">${esc(r.scope)}</span>`},
+      {k:"_a",l:"",f:r=>r.can_uninstall?`<button class="sm" data-unins="${esc(r.id)}">Kaldır</button>`:""}],
+      rows,{sort:"installed",csv:[{l:"Program",v:r=>r.name},{l:"Sürüm",v:r=>r.version},{l:"Yayımcı",v:r=>r.publisher},{l:"Kurulma",v:r=>r.installed?dt(r.installed):""},{l:"Boyut (bayt)",v:r=>r.size},{l:"Kapsam",v:r=>r.scope},{l:"Konum",v:r=>r.location}]});
   } else { const sm=$("#svstart").value;
     const rows=all.filter(r=>(ms||!r.ms)&&(!run||r.status==="running")&&(!sm||r.start===sm)&&(!q||(r.name+r.display+r.bin+r.user+r.desc).toLowerCase().includes(q)));
     n=table($("#sttable"),"sv",[
@@ -1886,8 +1932,14 @@ function renderStartup(){
         csv:[{l:"Durum",v:r=>r.status},{l:"Servis adı",v:r=>r.name},{l:"Görünen ad",v:r=>r.display},{l:"Başlangıç",v:r=>SVMODE_TR[svMode(r)]||r.start},{l:"PID",v:r=>r.pid||""},
              {l:"Hesap",v:r=>r.user},{l:"Çalıştırılabilir",v:r=>r.bin},{l:"Açıklama",v:r=>r.desc}]});
   }
-  $("#stcount").textContent = `${n} / ${all.length}` + (STT!=="st"&&!ms?" (Microsoft dışı)":"");
+  $("#stcount").textContent = `${n} / ${all.length}` + (STT!=="st"&&STT!=="pg"&&!ms?" (Microsoft dışı)":"");
 }
+$("#pgnew").addEventListener("change",renderStartup);
+$("#sttable").addEventListener("click",async e=>{ const b=e.target.closest("[data-unins]"); if(!b) return; e.stopPropagation();
+  const r=(STDATA.programs?.rows||[]).find(x=>x.id===b.dataset.unins); if(!r) return;
+  const p=await post("/api/programs/uninstall",{id:r.id,dry:true}); if(!p.ok){ toast(p.error,1); return; }
+  if(!await uiConfirm(`${r.name} ${r.version} kaldırılsın mı?\n\nProgramın kendi kaldırıcısı başlatılacak; onun pencerelerini izleyin. Çalıştırılacak komut (kayıt defterinden):\n${p.cmd}`,{title:"Programı kaldır",ok:"Kaldırıcıyı başlat",danger:true})) return;
+  const x=await post("/api/programs/uninstall",{id:r.id}); x.ok?toast("Kaldırıcı başlatıldı; bitince listeyi yenileyin"):toast(x.error,1); });
 const SVMODES=[["automatic","Otomatik"],["delayed","Otomatik (gecikmeli)"],["manual","El ile"],["disabled","Devre dışı"]], SVMODE_TR=Object.fromEntries(SVMODES);
 const svMode=r=>r.start==="automatic"&&r.delayed?"delayed":r.start;
 const SVACT_TR={start:"başlatılsın",stop:"durdurulsun",restart:"yeniden başlatılsın"};

@@ -70,6 +70,24 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
   **indir ve kur** çıkar: onaylarsanız yeni `Gozcu.exe` GitHub sürümünden indirilir, sürümdeki SHA-256 özetiyle karşılaştırılır, çalışan dosyanın yerine konur
   ve Gözcü aynı portta, aynı yetkiyle yeniden başlar (eski dosya bir sonraki açılışa kadar `Gozcu.exe.old` olarak kalır). Exe'nin bulunduğu klasöre
   yazılamıyorsa Gözcü'yü yönetici olarak çalıştırın. Exe imzasız olduğundan özet denetimi yalnızca indirmenin bozulmadığını gösterir.
+- **Fidye yazılımı erken uyarısı:** Belgeler, Masaüstü, Resimler, Videolar, Müzik ve İndirilenler (OneDrive'a taşınmışsa oradaki yerleri) Windows'un
+  klasör değişikliği bildirimiyle izlenir; dosya içeriği okunmaz. Bir dakikada belgelerin uzantısının topluca değişmesi, klasörlere fidye notu
+  bırakılması ya da belgeler silinirken tanımadık uzantılı kopyaların oluşması yüksek öncelikli uyarı üretir; toplu değişiklik uyarı üretir.
+  Olası sorumlu işlem (dosyaları tutan ya da en çok disk kullanan) uyarıda gösterilir. Ayarlar'dan isteğe bağlı otomatik askıya alma açılabilir
+  (varsayılan kapalı; Dosya Gezgini, svchost ve eşitleme programları hiçbir zaman otomatik askıya alınmaz).
+- **Güvenilir kök sertifika izleme:** bilgisayarın güvendiği kök sertifikalara yeni bir tane eklenirse uyarı (şifreli trafiğin araya girilerek
+  okunmasının en net belirtisi). Kullanıcı deposuna eklenen kök yüksek önceliklidir; bilinen ürünler (Fiddler, Burp, kurum trafik denetimi,
+  antivirüs web koruması, Superfish…) adıyla belirtilir. Windows'un kendiliğinden indirdiği kökler izlenmez.
+- **Oturum açma denemeleri** (yönetici gerekir): aynı kaynaktan 10 dakikada 5+ başarısız oturum açma (internetten geliyorsa yüksek öncelik),
+  birçok kaynaktan toplu deneme ve internetteki bir adresten Uzak Masaüstü ile başarılı oturum uyarı üretir.
+- **USB:** daha önce hiç görülmemiş bir klavye takılınca uyarı (klavye taklidi yapan “BadUSB” cihazlarına karşı); USB bellek takma / çıkarma
+  olay olarak kaydedilir. Uzak Masaüstü'nün sanal klavyesi sayılmaz.
+- **Silinemeyen dosya ya da klasör** (Disk sekmesi): “dosya kullanımda” hatası veren öğeyi hangi programın tuttuğu Windows'un kendi arayüzüyle
+  (Restart Manager) bulunur; programlar onayınızla kapatılır ve öğe Geri Dönüşüm Kutusu'na taşınır. Bir Windows servisi tutuyorsa
+  “Yeniden başlatınca sil” (yönetici; kalıcıdır). Windows klasörleri, sürücü kökleri ve kullanıcı klasörünün kendisi reddedilir; dosya sahipliğini
+  zorla alma yoktur. Geri Dönüşüm Kutusu olmayan sürücülerde (USB bellek, ağ) Gözcü silmez.
+- **Yüklü programlar** (Başlangıç & Servisler sekmesi): sürüm, yayımcı, kurulma tarihi, boyut; “son 7 günde kurulanlar” süzgeci. Kaldır,
+  programın kendi kaldırıcısını başlatır (çalıştırılacak komut önce gösterilir). Yeni kurulan ya da kaldırılan programlar olay olarak kaydedilir.
 - **Yerel ağ** (Ağ sekmesi):
   - *Cihaz envanteri:* ağdaki cihazlar kalıcı olarak hatırlanır; üretici adı (çevrimdışı IEEE listesi), ağdaki adı, ilk/son görülme, kendi etiketiniz ve
     “Bildiğim cihaz” işareti. Daha önce hiç görülmemiş bir cihaz uyarı üretir (Gözcü kapalıyken gelenler dahil).
@@ -177,7 +195,7 @@ Panel normal kullanıcıyla da çalışır; sol alttaki **“Yönetici olarak ye
 
 ## Yerel veri dosyaları (depoya girmez)
 
-`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json`, `thermal.jsonl`, `thermal_state.json`, `reshist.jsonl`, `prochist.jsonl`, `settings.json`, `persist_snapshot.json`, `pin.json`, `summary_state.json`, `lan_devices.json` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
+`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json`, `thermal.jsonl`, `thermal_state.json`, `reshist.jsonl`, `prochist.jsonl`, `settings.json`, `persist_snapshot.json`, `pin.json`, `summary_state.json`, `lan_devices.json`, `usb_devices.json` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
 Hepsi yalnızca bu bilgisayarda durur. İndirdiğiniz IP veritabanları için `geodata/README.md`'ye bakın.
 
 ## Geliştirme ve testler

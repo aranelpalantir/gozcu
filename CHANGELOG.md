@@ -6,6 +6,13 @@ Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürü
 
 ### Yeni
 
+- **Fidye yazılımı erken uyarısı:** kişisel klasörlerde belgelerin uzantısının topluca değişmesi, fidye notu bırakılması ya da belgelerin şifreli
+  kopyalarla değiştirilmesi yüksek öncelikli uyarı üretir; olası sorumlu işlem gösterilir. İsteğe bağlı otomatik askıya alma (varsayılan kapalı).
+- **Güvenilir kök sertifika izleme:** bilgisayara yeni bir kök sertifika eklenirse uyarı.
+- **Oturum açma denemeleri:** art arda başarısız oturum açma ve internetten Uzak Masaüstü oturumu uyarısı (yönetici gerekir).
+- **Yeni klavye uyarısı:** daha önce hiç görülmemiş bir klavye takılınca uyarı; USB bellek takma / çıkarma olay olarak kaydedilir.
+- **Silinemeyen dosyalar** (Disk sekmesi): dosyayı tutan programı bulma, kapatıp Geri Dönüşüm Kutusu'na taşıma ya da yeniden başlatınca silme.
+- **Yüklü programlar** (Başlangıç & Servisler sekmesi): liste, son kurulanlar ve programın kendi kaldırıcısıyla kaldırma.
 - **Yerel ağ bölümü** (Ağ sekmesi): cihaz envanteri (üretici adı, etiket, “Bildiğim cihaz”, ilk/son görülme), ağ geçidi taklidi (ARP zehirlenmesi)
   uyarısı, yönlendiricide UPnP ile internete açılmış portlar ve yeni açılan port uyarısı. İsteğe bağlı *Ağı tara* ve *Portlarına bak*: yalnızca siz
   bastığınızda ve yalnızca kendi ağınızda; Windows'un “Ortak” saydığı ağlarda ancak “Bu benim ağım” onayıyla.
@@ -30,6 +37,7 @@ Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürü
 
 ### Düzeltmeler
 
+- Sayfa yenilenirken yarıda kesilen istekler sunucu günlüğüne hata olarak yazılıyordu.
 - Güvenlik Kontrolü, hosts dosyasındaki her bilinmeyen kaydı şüpheli sayıyordu; artık yerel ağ, Tailscale ve engelleme satırları ayırt ediliyor.
 
 ## v0.5.0

@@ -30,6 +30,15 @@ Country/ASN lookups use an offline database, so lookups never leave your machine
 - **Heat & power:** every 20 s, the CPU's actual performance, frequency, the firmware **performance limit** (a *static* low limit — power profile/BIOS — is told apart from *real throttling* below its usual value and from slowdowns under load; only the latter alert), ACPI temperature (when the machine reports it) and battery state, read from
   Windows performance counters (no admin needed). Samples are fsync'ed to `thermal.jsonl` (7 days) so the state right before a **sudden shutdown** survives it; unexpected shutdowns
   (Kernel-Power 41, last 14 days) are listed with the last sample taken before each one, and raise a high-priority alert on the next start. Many laptops do not report a real CPU temperature; the card says so.
+- **Ransomware early warning:** personal folders are watched with directory change notifications (no file contents are read); a burst of extension
+  changes, ransom notes or deleted documents replaced by odd-extension copies raises a high-priority alert naming the likely process. Optional
+  auto-suspend (off by default).
+- **Root certificate watch:** a new trusted root CA (the clearest sign of HTTPS interception) raises an alert; Windows' automatic root updates are ignored.
+- **Failed logons** (admin): repeated failed logons, password spraying and Remote Desktop logons from the internet raise alerts.
+- **USB:** a never-seen keyboard raises an alert (BadUSB keystroke injectors); USB drive insert/remove is logged.
+- **Locked files:** find which process holds a file or folder (Restart Manager), close it with your confirmation and move the item to the Recycle Bin,
+  or schedule deletion at the next reboot. System folders are refused and ownership is never taken.
+- **Installed programs:** version, publisher, install date and size, a “last 7 days” filter, and uninstall via the program's own uninstaller.
 - **Local network:** a persistent device inventory (vendor from the offline IEEE list, names, your labels, “known device”), an alert for every never-seen
   device, gateway impersonation (ARP spoofing) detection, and the ports devices have opened to the internet on your router via UPnP. *Scan network* and
   *check ports* run only when you click them, only on your own LAN; on networks Windows marks as Public they require an explicit “this is my network”

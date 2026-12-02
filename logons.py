@@ -1,0 +1,112 @@
+"""
+Gözcü - oturum açma denemeleri (Windows Güvenlik olay günlüğü; yönetici gerekir).
+
+  - 4625 (başarısız oturum açma): aynı kaynaktan 10 dakikada 5+ yanlış deneme, ya da tüm kaynaklardan 20+ -> uyarı
+  - 4624 tür 10 (Uzak Masaüstü ile başarılı oturum): internetteki bir adresten -> uyarı, yerel ağdan -> bilgi
+"""
+import ipaddress
+import time
+from collections import deque
+
+WINDOW = 600
+SOURCE_HIGH = 5
+TOTAL_HIGH = 20
+STATUS = {"0xc000006a": "yanlış parola", "0xc0000064": "böyle bir kullanıcı yok", "0xc0000234": "hesap kilitli",
+          "0xc0000072": "hesap devre dışı", "0xc000006f": "izin verilmeyen saat", "0xc0000070": "izin verilmeyen bilgisayar",
+          "0xc0000193": "hesabın süresi dolmuş", "0xc0000071": "parolanın süresi dolmuş", "0xc0000133": "saat uyuşmuyor",
+          "0xc000015b": "bu oturum türüne izin yok"}
+LOGON_TYPES = {2: "yerel", 3: "ağ", 7: "kilit açma", 8: "ağ (düz metin)", 10: "Uzak Masaüstü", 11: "önbellek"}
+
+PS_QUERY = (
+    "$xp = \"*[System[(EventID=4625 or EventID=4624) and TimeCreated[timediff(@SystemTime) <= $env:GOZCU_MS]]]\";"
+    " Get-WinEvent -LogName Security -FilterXPath $xp -MaxEvents 1000 -ErrorAction SilentlyContinue | ForEach-Object {"
+    " $x = [xml]$_.ToXml(); $d = @{}; foreach($n in $x.Event.EventData.Data){ $d[$n.Name] = $n.'#text' };"
+    " [pscustomobject]@{ rid=$_.RecordId; id=$_.Id; t=[int64](($_.TimeCreated.ToUniversalTime() - [datetime]'1970-01-01').TotalSeconds);"
+    " user=\"$($d.TargetUserName)\"; ip=\"$($d.IpAddress)\"; ws=\"$($d.WorkstationName)\"; lt=\"$($d.LogonType)\";"
+    " st=\"$($d.Status)\"; sub=\"$($d.SubStatus)\" } } | ConvertTo-Json -Compress")
+
+
+def _public(ip):
+    try:
+        a = ipaddress.ip_address(str(ip).split("%")[0])
+    except ValueError:
+        return False
+    return a.is_global and not (a.version == 4 and a in ipaddress.ip_network("100.64.0.0/10"))
+
+
+def normalize(rows):
+    out = []
+    for r in rows or []:
+        try:
+            out.append({"rid": int(r.get("rid") or 0), "id": int(r.get("id") or 0), "t": float(r.get("t") or 0),
+                        "user": str(r.get("user") or "").strip() or "?", "ip": str(r.get("ip") or "").strip(),
+                        "ws": str(r.get("ws") or "").strip(), "lt": int(r.get("lt") or 0) if str(r.get("lt") or "").isdigit() else 0,
+                        "why": STATUS.get(str(r.get("sub") or r.get("st") or "").lower(), "")
+                        or STATUS.get(str(r.get("st") or "").lower(), "")})
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+class LogonWatch:
+    def __init__(self, clock=time.time):
+        self.clock = clock
+        self.fails = deque()          # başarısız denemeler (son 24 saat)
+        self.seen = set()
+        self.seen_q = deque()
+        self.rdp = deque(maxlen=50)   # başarılı Uzak Masaüstü oturumları
+        self.status = "başlatılmadı"
+
+    def feed(self, rows):
+        """Yeni olayları işler. -> (uyarılar [(anahtar, düzey, ileti)], olaylar [(düzey, ileti)])"""
+        now = self.clock()
+        new = []
+        for r in sorted(normalize(rows), key=lambda r: r["t"]):
+            # aynı olay sonraki sorguda yeniden gelir: kayıt numarasıyla (yoksa içeriğiyle) bir kez say
+            key = r["rid"] or (r["id"], r["t"], r["user"], r["ip"], r["ws"])
+            if key in self.seen:
+                continue
+            self.seen.add(key)
+            self.seen_q.append(key)
+            if len(self.seen_q) > 5000:
+                self.seen.discard(self.seen_q.popleft())
+            new.append(r)
+        alerts, events = [], []
+        for r in new:
+            if r["id"] == 4625:
+                self.fails.append(r)
+            elif r["id"] == 4624 and r["lt"] == 10:
+                self.rdp.append(r)
+                src = r["ip"] or r["ws"] or "?"
+                if _public(r["ip"]):
+                    alerts.append((("logon", "rdp", r["ip"], r["user"].lower()), "warn",
+                                   f"İnternetteki bir adresten Uzak Masaüstü ile oturum açıldı: {r['user']} ← {r['ip']}. "
+                                   f"Siz değilseniz parolanızı değiştirin ve Uzak Masaüstü'nü internete kapatın."))
+                else:
+                    events.append(("info", f"Uzak Masaüstü ile oturum açıldı: {r['user']} ← {src}"))
+        while self.fails and self.fails[0]["t"] < now - 86400:
+            self.fails.popleft()
+        recent = [f for f in self.fails if f["t"] >= now - WINDOW]
+        by_src = {}
+        for f in recent:
+            by_src.setdefault(f["ip"] if f["ip"] not in ("", "-") else (f["ws"] or "yerel"), []).append(f)
+        for src, fs in by_src.items():
+            if len(fs) >= SOURCE_HIGH and any(f in new for f in fs):
+                users = sorted({f["user"] for f in fs})
+                why = sorted({f["why"] for f in fs if f["why"]})
+                where = "internetten" if _public(src) else "yerel ağdan" if src not in ("yerel",) else "bu bilgisayarda"
+                alerts.append((("logon", "fail", src), "high" if _public(src) or len(fs) >= 2 * SOURCE_HIGH else "warn",
+                               f"Parola denemesi: son {WINDOW // 60} dakikada {src} kaynağından ({where}) {len(fs)} başarısız "
+                               f"oturum açma; denenen kullanıcı adları: {', '.join(users[:6])}"
+                               + (f" ({', '.join(why)})" if why else "") + "."
+                               + (" Uzak Masaüstü internete açıksa kapatın ya da yalnızca Tailscale/VPN'den erişilebilir yapın." if _public(src) else "")))
+        if len(recent) >= TOTAL_HIGH and len(by_src) > 1 and any(f in new for f in recent):
+            alerts.append((("logon", "spray"), "high",
+                           f"Parola denemesi: son {WINDOW // 60} dakikada {len(by_src)} farklı kaynaktan toplam {len(recent)} başarısız oturum açma."))
+        return alerts, events
+
+    def summary(self):
+        now = self.clock()
+        day = [f for f in self.fails if f["t"] >= now - 86400]
+        return {"status": self.status, "fails_24h": len(day), "sources": len({f["ip"] or f["ws"] for f in day}),
+                "rdp": [{"t": r["t"], "user": r["user"], "ip": r["ip"] or r["ws"]} for r in list(self.rdp)[-5:]][::-1]}

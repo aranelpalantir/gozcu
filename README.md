@@ -8,8 +8,8 @@
 
 Bilgisayarda o an ne olup bittiğini (işlemler, ağ trafiği, DNS, güvenlik duvarı) tek ekranda gösteren yerel bir Windows paneli.
 Sunucu yalnızca `127.0.0.1` üzerinde çalışır ve varsayılan olarak hiçbir veri dışarı gönderilmez. İnternete yalnızca sizin açtığınız
-ya da başlattığınız üç şey çıkar: **Telegram bildirimleri** (yalnızca kendi botunuza gider), **güncelleme denetimi** (GitHub'ın herkese açık
-sürüm listesi okunur; varsayılan kapalı) ve **IP veritabanını indir** düğmesi (db-ip.com). Çevrimdışı IP veritabanı kullanır; sorgular internete çıkmaz.
+ya da başlattığınız şeyler çıkar: **Telegram bildirimleri** (yalnızca kendi botunuza gider), **güncelleme denetimi** (GitHub'ın herkese açık
+sürüm listesi okunur; varsayılan kapalı), **IP veritabanını indir** düğmesi (db-ip.com) ve **adres inceleme**deki çevrimiçi sorgular (yalnızca bastığınız sorgu). Çevrimdışı IP veritabanı kullanır; sorgular internete çıkmaz.
 
 > **Durum: beta (v0.5.x).** Yönetici gerektiren bazı özellikler (ülke engelleme, açılışta başlatma, yedekten geri yükleme) sınırlı test edildi.
 > Hata ya da güvenlik açığı bildirmek için bkz. [SECURITY.md](SECURITY.md).
@@ -70,6 +70,12 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
   **indir ve kur** çıkar: onaylarsanız yeni `Gozcu.exe` GitHub sürümünden indirilir, sürümdeki SHA-256 özetiyle karşılaştırılır, çalışan dosyanın yerine konur
   ve Gözcü aynı portta, aynı yetkiyle yeniden başlar (eski dosya bir sonraki açılışa kadar `Gozcu.exe.old` olarak kalır). Exe'nin bulunduğu klasöre
   yazılamıyorsa Gözcü'yü yönetici olarak çalıştırın. Exe imzasız olduğundan özet denetimi yalnızca indirmenin bozulmadığını gösterir.
+- **Adres inceleme** (“bu IP / alan adı ne?”): bağlantı, trafik, DNS ve ağ tablolarındaki adreslere tıklayınca ya da komut paletine (`Ctrl+K`) IP / alan adı
+  yazınca açılır. *Çevrimdışı:* ülke ve kuruluş, bilinen adlar, çözüldüğü adresler, hangi programların bağlandığı ve ne kadar veri aktarıldığı, engelli olup
+  olmadığı (güvenlik duvarı kuralı / hosts), ilgili uyarılar, tek tıkla engelle. *Çevrimiçi (yalnızca düğmesine basınca, tek tek):* kayıt bilgisi
+  (RDAP; birkaç günlük alan adı işaretlenir), DNS kayıtları, 443 portundaki sertifika (kime verilmiş, kim imzalamış, süresi, bu ad için mi; zincir
+  Windows'un doğrulayıcısıyla denetlenir), ping ve rota izleme; ayrıca VirusTotal / AbuseIPDB / urlscan bağlantıları. Her çevrimiçi sorgu adresi bir
+  sunucuya ya da hedefin kendisine gösterdiği için hiçbiri kendiliğinden çalışmaz. İnternetteki adreslere port taraması bilerek yoktur.
 - **PIN ile panel kilidi** (sol alttaki 🔒 PIN): açıldığında panel, tüm veriler ve tüm eylemler PIN girilmeden kullanılamaz. Denetim tarayıcıda değil
   Gözcü'nün kendisinde yapılır: kilitliyken panelin sayfası bile gönderilmez, bu yüzden tarayıcının geliştirici araçlarıyla (F12) atlatılamaz.
   PIN'in kendisi değil tuzlanmış özeti saklanır; oturum çerezi JavaScript'ten okunamaz; belirlediğiniz süre işlem yapılmazsa panel kendiliğinden kilitlenir;

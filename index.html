@@ -72,6 +72,7 @@ main{overflow:auto;min-width:0}
 @media(max-width:900px){.two,.three{grid-template-columns:1fr}.app{grid-template-columns:64px 1fr}nav a span,.brand div,.sidefoot{display:none}}
 .chart{width:100%;height:170px;display:block}
 .legend{display:flex;gap:14px;font-size:12px;color:var(--muted);margin-top:6px}
+a.addr{color:inherit;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer}a.addr:hover{color:var(--accent)}
 .phrow{display:grid;grid-template-columns:minmax(140px,1.4fr) minmax(120px,2fr) 70px minmax(150px,1fr) 90px;gap:14px;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)}
 .phrow:last-child{border-bottom:0}.phhead{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;padding-top:0}
 .phn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.phn .bar{display:block}.phc{width:100%;height:28px;display:block}
@@ -777,7 +778,7 @@ function remoteCell(x, proto){
   const host = x.host ? x.host : (x.host===null&&x.rclass!=="loopback"&&x.rclass!=="private" ? "çözülüyor…" : ""); if(host) bits.push(host);
   if(x.cc) bits.push(x.cc+" "+ccName(x.cc)); if(x.org) bits.push(x.org);
   const pr = proto ? `<span class="dim">${esc(proto)}</span> ` : "";
-  return `<div>${pr}<span class="mono">${esc(addr(x.rip,x.rport))}</span></div>`+(bits.length?`<span class="sub" title="${esc(bits.join(" · "))}">${esc(bits.join(" · "))}</span>`:""); }
+  return `<div>${pr}<span class="mono">${x.rclass==="loopback"?esc(addr(x.rip,x.rport)):addrLink(x.rip,addr(x.rip,x.rport))}</span></div>`+(bits.length?`<span class="sub" title="${esc(bits.join(" · "))}">${esc(bits.join(" · "))}</span>`:""); }
 function table(el, id, cols, rows, opts={}){
   const st = TS[id] || (TS[id] = {k: opts.sort||cols[0].k, d: opts.desc!==false});
   const col = cols.find(c=>c.k===st.k) || cols[0];
@@ -1408,7 +1409,7 @@ function renderDns(){
   const n=table($("#dnstable"),"dnstbl",[
     {k:"id",l:"Zaman",s:r=>r.id,f:r=>`<span class="muted">${tm(r.t)}</span>`},
     {k:"pname",l:"İşlem",f:r=>`${esc(r.pname)} <span class="dim">${r.pid}</span>`},
-    {k:"name",l:"Alan adı",f:r=>`<span class="mono">${esc(r.name)}</span>`},
+    {k:"name",l:"Alan adı",f:r=>`<span class="mono">${/\./.test(r.name||"")?addrLink(String(r.name).replace(/\.$/,"")):esc(r.name)}</span>`},
     {k:"qtype",l:"Tür"},
     {k:"status",l:"Sonuç",s:r=>r.status==null?-1:r.status,f:r=>r.kind==="sorgu"?'<span class="dim">sorgu</span>':r.status===0?'<span class="tag ok">Çözüldü</span>':r.status===87?'<span class="tag" title="Windows çözümleyicisinin A+AAAA birleşik aramasındaki iç kaydı; gerçek yanıt AAAA satırında görünür">İç kayıt</span>':`<span class="tag bad">${esc(DNSERR[r.status]||("Hata "+r.status))}</span>`},
     {k:"results",l:"Yanıt",f:r=>`<span class="mono muted">${esc((r.results||"").replace(/type:\s*\d+\s*/g,"").replace(/::ffff:/g,"").slice(0,140))}</span>`},
@@ -1482,6 +1483,63 @@ document.addEventListener("click",async e=>{
 
 /* ================= GÜVENLİK DUVARI ================= */
 let FWDATA=null;
+/* ---------- adres inceleme: "bu IP / alan adı ne?" ---------- */
+const addrLink = (v,label) => `<a href="javascript:void(0)" class="addr" data-addr="${esc(v)}" title="Bu adresi incele">${esc(label??v)}</a>`;
+document.addEventListener("click",e=>{ const a=e.target.closest&&e.target.closest("[data-addr]"); if(!a) return; e.preventDefault(); e.stopPropagation(); openAddr(a.dataset.addr); },true);
+let ADDR=null;
+const ADDRTOOLS=[["rdap","Kayıt bilgisi","Alan adı / IP kimin adına, ne zaman kaydedilmiş (rdap.org üzerinden sorulur)"],["dns","DNS kayıtları","Bilgisayarınızın DNS sunucusuna sorulur"],
+  ["tls","Sertifika","Hedefin 443 portuna bağlanıp sertifikasını okur (hedef bağlantınızı görür)"],["ping","Ping","Hedefe 4 yankı isteği gönderir"],["trace","Rota izleme","Hedefe giden yolu çıkarır; yarım dakika kadar sürebilir"]];
+async function openAddr(q){
+  $("#drawer").classList.add("on"); $("#dtitle").textContent=q; $("#dbody").innerHTML='<div class="prog"><i></i></div>';
+  let d; try{ d=await api("/api/addr?q="+encodeURIComponent(q)); }catch(e){ return; }
+  if(!d.ok){ $("#dbody").innerHTML=`<div class="empty">${esc(d.error)}</div>`; return; }
+  ADDR=d; $("#dtitle").textContent=d.value;
+  const sect=t=>`<div class="sect">${t}</div>`, kv=rows=>`<dl class="kv">${rows.filter(r=>r[1]).map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
+  const blocked=d.fw_rules.length||d.hosts_blocked;
+  const ipRow=x=>`<div class="li"><div style="white-space:normal;min-width:0">${d.kind==="domain"?addrLink(x.ip):`<span class="mono">${esc(x.ip)}</span>`} <span class="muted">${esc([x.cls==="public"?"":({private:"yerel ağ",loopback:"loopback",linklocal:"link-local"}[x.cls]||x.cls), x.cc?x.cc+" "+ccName(x.cc):"", x.org, x.asn?"AS"+x.asn:""].filter(Boolean).join(" · "))}</span></div><span></span></div>`;
+  let h=`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"><span class="tag info">${d.kind==="ip"?"IP adresi":"Alan adı"}</span>${blocked?'<span class="tag bad">Engelli</span>':""}${d.kind==="ip"&&!d.internet?'<span class="tag">İnternet adresi değil</span>':""}</div>`;
+  h+=sect("Gözcü'nün bildikleri")+kv([
+    ["Bilinen adlar", [...new Set([d.rdns,...d.names].filter(Boolean))].map(n=>addrLink(n)).join(", ")],
+    ["Engel durumu", blocked ? [...d.fw_rules.map(r=>"güvenlik duvarı: "+esc(r)), d.hosts_blocked?"hosts dosyası (Gözcü engeli)":""].filter(Boolean).join("<br>") : "engelli değil"],
+    ["hosts dosyası", d.hosts_lines.map(l=>`<span class="mono">${esc(l)}</span>`).join("<br>")],
+    ["Soran programlar", d.askers.map(a=>`${esc(a.name)} <span class="dim">× ${a.n}</span>`).join(", ")]]);
+  if(d.ips.length) h+=sect(d.kind==="domain"?`Çözüldüğü adresler${d.ip_total>d.ips.length?` (ilk ${d.ips.length} / ${d.ip_total})`:""}`:"Konum ve kuruluş")+`<div class="list">${d.ips.map(ipRow).join("")}</div>`;
+  else if(d.kind==="domain") h+=sect("Çözüldüğü adresler")+`<div class="empty">${d.etw?"Gözcü açıkken bu ad için DNS yanıtı görülmedi.":"DNS izleme yönetici modunda çalışır; şimdilik adres bilinmiyor."} “DNS kayıtları” ile şimdi sorabilirsiniz.</div>`;
+  h+=sect("Bu adrese bağlanan programlar")+(d.programs.length?`<div class="list">${d.programs.map(p=>`<div class="li click" data-pid="${p.pid}" style="cursor:pointer"><div style="white-space:normal;min-width:0"><b>${esc(p.name)}</b> <span class="muted">${esc(p.ports.join(", "))}</span>${p.last?`<div class="muted" style="font-size:12px">son: ${dt(p.last)}${p.first&&p.first!==p.last?` · ilk: ${dt(p.first)}`:""}</div>`:""}</div><div class="mono" style="white-space:nowrap">${p.tx||p.rx?`↓ ${bytes(p.rx)} · ↑ ${bytes(p.tx)}`:'<span class="dim">şu an bağlı</span>'}</div></div>`).join("")}</div>`
+    :`<div class="empty">Gözcü açıldığından beri bu adrese bağlanan program görülmedi${d.etw?"":" (trafik izleme yönetici modunda çalışır)"}.</div>`);
+  if(d.alerts.length) h+=sect("İlgili uyarılar")+`<div class="list">${d.alerts.map(a=>`<div class="li"><div style="white-space:normal"><span class="dot ${a.level==="high"?"bad":"warn"}"></span>&nbsp; ${esc(a.msg)}</div><span class="dim">${tm(a.t)}</span></div>`).join("")}</div>`;
+  h+=sect("Eylemler")+`<div style="display:flex;gap:8px;flex-wrap:wrap">`+
+    (d.kind==="ip"&&d.internet&&!d.fw_rules.length?`<button class="sm danger" id="ad-blk">Bu IP'yi engelle</button>`:"")+
+    (d.kind==="domain"&&!d.hosts_blocked?`<button class="sm danger" id="ad-hblk">Alan adını engelle (hosts)</button>`:"")+
+    (d.hosts_blocked?`<button class="sm" id="ad-hun">Alan adı engelini kaldır</button>`:"")+
+    d.links.map(l=>`<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer"><button class="sm" title="Tarayıcınızda açılır; sorguyu o site görür">${esc(l.name)} ↗</button></a>`).join("")+`</div>`;
+  h+=sect("Çevrimiçi sorgular")+`<div class="muted" style="font-size:12px;margin-bottom:8px">Yalnızca bastığınız sorgu çalışır. Her sorgu bu adresi bir DNS / kayıt sunucusuna ya da hedefin kendisine gösterir; Gözcü kendiliğinden hiçbirini yapmaz.</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${ADDRTOOLS.filter(([k])=>!(k==="rdap"&&d.kind==="ip"&&!d.internet)).map(([k,l,t])=>`<button class="sm" data-tool="${k}" title="${esc(t)}">${l}</button>`).join("")}</div><div id="ad-out"></div>`;
+  $("#dbody").innerHTML=h;
+  $("#dbody").querySelectorAll("[data-pid]").forEach(el=>el.onclick=()=>openProc(+el.dataset.pid));
+  const on=(id,fn)=>{ const b=$("#"+id); if(b) b.onclick=fn; };
+  on("ad-blk",async()=>{ await blockIp(d.value); openAddr(d.value); });
+  on("ad-hblk",async()=>{ await hostBlock(d.value,true); openAddr(d.value); });
+  on("ad-hun",async()=>{ const r=await post("/api/hosts/unblock",{domain:d.value}); r.ok?toast("Engel kaldırıldı: "+d.value):toast(r.error,1); openAddr(d.value); });
+  $("#dbody").querySelectorAll("[data-tool]").forEach(b=>b.onclick=()=>addrTool(b));
+}
+async function addrTool(btn){ const tool=btn.dataset.tool, label=btn.textContent, out=$("#ad-out"); if(!ADDR||btn.disabled) return;
+  btn.disabled=true; btn.textContent=label+"…";
+  const box=document.createElement("div"); box.innerHTML=`<div class="sect">${esc(label)}</div><div class="prog"><i></i></div>`; out.prepend(box);
+  const r=await post("/api/addr/lookup",{q:ADDR.value,tool}); btn.disabled=false; btn.textContent=label;
+  const kv=rows=>`<dl class="kv">${rows.filter(x=>x[1]!==""&&x[1]!=null).map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
+  let h=`<div class="sect">${esc(label)} <span class="muted" style="font-weight:400">${tm(Date.now()/1000)}</span></div>`;
+  if(!r.ok) h+=`<div class="empty bad">${esc(r.error||"Sorgu başarısız")}</div>`;
+  else { const x=r.data; const day=s=>esc(String(s||"").slice(0,10));
+    if(tool==="rdap") h+=x.kind==="domain" ? kv([["Kayıt tarihi", x.created?day(x.created)+(x.age_days!=null?` <span class="${x.young?"bad":"muted"}">(${x.age_days} gün önce${x.young?" — çok yeni bir alan adı":""})</span>`:""):""],
+        ["Son değişiklik",day(x.changed)],["Bitiş",day(x.expires)],["Kayıt şirketi",esc(x.registrar)],["Ad sunucuları",esc((x.nameservers||[]).join(", "))],["Durum",esc((x.status||[]).join(", "))]])
+      : kv([["Ağ adı",esc(x.name)],["Aralık",`<span class="mono">${esc(x.range)}</span>`],["Kuruluş",esc(x.org)],["Ülke",esc(x.country)],["Kayıt",day(x.created)],["Kötüye kullanım bildirimi",esc(x.abuse)]]);
+    else if(tool==="dns") h+= x.records.length ? `<div class="list">${x.records.map(c=>`<div class="li"><div style="white-space:normal;min-width:0"><span class="tag">${esc(c.type)}</span> <span class="mono">${/^(A|AAAA)$/.test(c.type)?addrLink(c.value):esc(c.value)}</span></div><span class="dim">TTL ${esc(c.ttl??"")}</span></div>`).join("")}</div>` : '<div class="empty">Kayıt bulunamadı.</div>';
+    else if(tool==="tls") h+=`<div style="margin-bottom:6px">${x.valid?'<span class="tag ok">Geçerli</span>':`<span class="tag bad">Geçersiz</span> <span class="bad">${esc(x.error)}</span>`}${x.self_signed?' <span class="tag warn">Kendinden imzalı</span>':""}</div>`+
+      kv([["Kime verilmiş",esc([x.subject,x.org].filter(Boolean).join(" · "))],["Veren",esc(x.issuer)],["Geçerlilik",x.not_after?`${esc(x.not_before)} → ${esc(x.not_after)}`+(x.days_left!=null?` <span class="${x.days_left<0?"bad":x.days_left<15?"warn":"muted"}">(${x.days_left<0?"süresi dolmuş":x.days_left+" gün kaldı"})</span>`:""):""],
+          ["Kapsadığı adlar",esc((x.names||[]).join(", "))],["Güven zinciri",esc(x.chain)],["Protokol",esc(x.tls)]]);
+    else h+=`<pre class="mono" style="white-space:pre-wrap;font-size:12px;margin:0;max-height:320px;overflow:auto">${esc(x.text||"(çıktı yok)")}</pre>`; }
+  box.innerHTML=h; }
 /* ---------- hosts: alan adı engelleme ---------- */
 let HOSTS=null;
 const HLV={bad:["bad","Güvenlik sitesi"],warn:["warn","Yönlendirme"],block:["","Engelleme"],ok:["ok","Bilinen"],off:["","Devre dışı"]};
@@ -1644,7 +1702,7 @@ async function loadNet(force){
     ${(n.errin+n.errout+n.dropin+n.dropout)?`<div class="row"><span class="muted">Hata / düşen</span><span class="warn">${n.errin+n.errout} / ${n.dropin+n.dropout}</span></div>`:""}</div></div>`).join("");
   table($("#topremote"),"remote",[
     {k:"ip",l:"Adres",f:r=>{ const bits=[r.host, r.cc?r.cc+" "+ccName(r.cc):"", r.org].filter(Boolean).join(" · ");
-        return `<span class="mono">${esc(r.ip)}</span>`+(bits?`<span class="sub" style="max-width:230px" title="${esc(bits)}">${esc(bits)}</span>`:""); }},
+        return `<span class="mono">${addrLink(r.ip)}</span>`+(bits?`<span class="sub" style="max-width:230px" title="${esc(bits)}">${esc(bits)}</span>`:""); }},
     {k:"n",l:"Bağ.",num:1},
     {k:"procs",l:"İşlemler",cls:"wrap",s:r=>r.procs.join(","),f:r=>esc(r.procs.join(", "))},
     {k:"_a",l:"",f:r=>`<button class="sm" onclick="blockIp('${esc(r.ip)}')">Engelle</button>`}],
@@ -1966,6 +2024,7 @@ function renderPal(){
   let out = q ? items.filter(i=>q.split(/\s+/).every(w=>i.hay.includes(w))) : items;
   if(q) PROCS.filter(p=>(p.name+" "+p.pid+" "+p.exe).toLowerCase().includes(q)).sort((a,b)=>b.cpu-a.cpu||b.mem-a.mem).slice(0,8)
     .forEach(p=>out.push({t:`${p.name}  ·  ${p.pid}`,s:p.exe||p.user,k:"işlem",run:()=>openProc(p.pid)}));
+  if(q && /^([0-9a-f:.]{3,}|[a-z0-9_-]+(\.[a-z0-9_-]+)+)$/i.test(q) && /[.:]/.test(q)) out.unshift({t:`${q} adresini incele`,s:"kim bağlandı, ülke/kuruluş, engel durumu, kayıt bilgisi, sertifika…",k:"eylem",run:()=>openAddr(q)});
   if(q && /^\d{1,3}(\.\d{1,3}){3}$/.test(q)) out.unshift({t:`${q} adresini engelle`,s:"güvenlik duvarı kuralı ekler",k:"eylem",run:()=>blockIp(q)});
   palItems=out.slice(0,14); palSel=Math.min(palSel,Math.max(0,palItems.length-1));
   $("#palres").innerHTML = palItems.length ? palItems.map((i,n)=>`<div class="pi ${n===palSel?"sel":""}" data-n="${n}"><span>${esc(i.t)}</span><span class="s">${esc(i.s||"")}</span><span class="k">${esc(i.k)}</span></div>`).join("") : '<div class="empty">Sonuç yok</div>';

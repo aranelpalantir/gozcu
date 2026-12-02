@@ -4266,6 +4266,180 @@ def post_hosts_line(b):
                          + raw.strip()[:160])
 
 
+# ---- Adres inceleme: "bu IP / alan adı ne?"  (çevrimdışı özet + kullanıcının tek tek tetiklediği çevrimiçi sorgular)
+import addrinfo   # noqa: E402
+DNS_TYPES = "A,AAAA,CNAME,MX,NS,TXT"
+
+
+def _dns_ips(results):
+    """ETW DNS yanıt metnindeki adresler ("1.2.3.4;::ffff:5.6.7.8;type: 5 ad;")."""
+    out = set()
+    for tok in str(results or "").split(";"):
+        tok = tok.strip().replace("::ffff:", "")
+        if not tok or " " in tok:
+            continue
+        try:
+            out.add(str(ipaddress.ip_address(tok)))
+        except ValueError:
+            pass
+    return out
+
+
+def _rule_covers(raddr, ip):
+    """Güvenlik duvarı kuralının uzak adres alanı bu IP'yi kapsıyor mu?"""
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    for tok in str(raddr or "").split(","):
+        tok = tok.strip()
+        if not tok:
+            continue
+        try:
+            if "-" in tok and "/" not in tok:
+                lo, hi = (ipaddress.ip_address(x.strip()) for x in tok.split("-", 1))
+                if lo.version == a.version and lo <= a <= hi:
+                    return True
+            elif a in ipaddress.ip_network(tok, strict=False):
+                return True
+        except (ValueError, TypeError):
+            continue
+    return False
+
+
+def api_addr(q):
+    kind, val = addrinfo.parse_target((q.get("q") or [""])[0])
+    if not kind:
+        return {"ok": False, "error": "Geçerli bir IP adresi ya da alan adı yazın"}
+    snap = MON.snapshot.get("procs", {})
+
+    def nm(pid):
+        pr = snap.get(pid)
+        return pr["name"] if pr else ("System" if pid in (0, 4) else "?")
+
+    ips, names, askers = ({val} if kind == "ip" else set()), set(), Counter()
+    etw = NETTRACE is not None and NETTRACE.status == "ok"
+    if etw:
+        for r in NETTRACE.dns_since(0)[0]:
+            rname = str(r.get("name") or "").rstrip(".").lower()
+            found = _dns_ips(r.get("results"))
+            if kind == "domain" and (rname == val or rname.endswith("." + val)):
+                ips |= found
+                askers[nm(r.get("pid"))] += 1
+            elif kind == "ip" and val in found and rname:
+                names.add(rname)
+        if kind == "ip" and NETTRACE.host_of(val):
+            names.add(str(NETTRACE.host_of(val)).rstrip(".").lower())
+    rd = rdns(val) if kind == "ip" and ip_class(val) in ("public", "private") else None
+
+    progs = {}
+    if etw:
+        for (pid, proto, rip, rport, lport), v in NETTRACE.stats()[1]:
+            if rip in ips:
+                e = progs.setdefault(nm(pid), {"name": nm(pid), "pid": pid, "tx": 0, "rx": 0, "first": v[4], "last": v[5], "ports": set()})
+                e["tx"] += v[0]
+                e["rx"] += v[1]
+                e["first"], e["last"] = min(e["first"], v[4]), max(e["last"], v[5])
+                e["ports"].add(f"{proto} {rport}")
+    live = [{"name": c["name"], "pid": c["pid"], "rip": c["rip"], "rport": c["rport"], "proto": c["proto"], "dir": c["dir"],
+             "status": c["status"]} for c in MON.snapshot.get("conns", []) if c.get("rip") in ips][:40]
+    for c in live:      # ETW yokken de "şu an kim bağlı" görünsün
+        progs.setdefault(c["name"], {"name": c["name"], "pid": c["pid"], "tx": 0, "rx": 0, "first": 0, "last": 0, "ports": set()}
+                         )["ports"].add(f'{c["proto"]} {c["rport"]}')
+    plist = sorted(({**p, "ports": sorted(p["ports"])[:8]} for p in progs.values()), key=lambda p: -(p["tx"] + p["rx"]))[:20]
+
+    geo = []
+    for ip in sorted(ips)[:12]:
+        g = (GEO.lookup(ip) if GEO and ip_class(ip) == "public" else None) or {}
+        geo.append({"ip": ip, "cls": ip_class(ip), "cc": g.get("cc", ""), "org": g.get("org", ""), "asn": g.get("asn", "")})
+
+    rules = [r["name"] for r in (CACHE["fw_rules"].v or [])
+             if r.get("sysdash") and r.get("action") == "block" and r.get("enabled") and any(_rule_covers(r.get("raddr"), ip) for ip in ips)]
+    hosts_blocked, hosts_lines = False, []
+    try:
+        ents = hostsfile.parse(hostsfile.read()[0])
+        if kind == "domain":
+            hosts_blocked = val in hostsfile.blocked_domains(ents)
+            hosts_lines = [f'{e["ip"]} {" ".join(e["names"])}' for e in ents if not e["gozcu"] and not e["off"] and val in e["names"]]
+        else:
+            hosts_lines = [f'{e["ip"]} {" ".join(e["names"])}' for e in ents if not e["off"] and e["ip"] == val]
+    except OSError:
+        pass
+    alerts = [{"t": a["t"], "level": a["level"], "msg": a["msg"]} for a in list(MON.alerts)
+              if a.get("rip") in ips or val in str(a.get("msg") or "")][-5:][::-1]
+    return {"ok": True, "kind": kind, "value": val, "admin": ADMIN, "etw": etw,
+            "internet": addrinfo.is_internet(val) if kind == "ip" else True,
+            "ips": geo, "ip_total": len(ips), "names": sorted(names)[:15], "rdns": rd or "",
+            "askers": [{"name": n, "n": c} for n, c in askers.most_common(8)],
+            "programs": plist, "live": live, "fw_rules": rules, "hosts_blocked": hosts_blocked, "hosts_lines": hosts_lines[:8],
+            "alerts": alerts, "links": addrinfo.reputation_links(kind, val)}
+
+
+def _dns_records(kind, val):
+    rows = ps_json(
+        "$n=$env:GOZCU_Q; $out=@(); foreach($t in $env:GOZCU_T.Split(',')){ try{"
+        " Resolve-DnsName -Name $n -Type $t -DnsOnly -ErrorAction Stop | Where-Object { $_.Section -eq 'Answer' } | ForEach-Object {"
+        " $v = if($_.IPAddress){$_.IPAddress}elseif($_.NameExchange){\"$($_.Preference) $($_.NameExchange)\"}"
+        "elseif($_.NameHost){$_.NameHost}elseif($_.Strings){$_.Strings -join ' '}else{''};"
+        " $out += [pscustomobject]@{ t=\"$($_.QueryType)\"; n=\"$($_.Name)\"; v=\"$v\"; ttl=$_.TTL } } } catch {} };"
+        " $out | ConvertTo-Json -Compress",
+        timeout=40, env_extra={"GOZCU_Q": val, "GOZCU_T": DNS_TYPES if kind == "domain" else "PTR"})
+    seen, out = set(), []
+    for r in rows:
+        key = (r.get("t"), r.get("v"))
+        if r.get("v") and key not in seen:
+            seen.add(key)
+            out.append({"type": str(r.get("t")), "name": str(r.get("n") or ""), "value": str(r.get("v"))[:400], "ttl": r.get("ttl")})
+    return out
+
+
+CHAIN_TR = {"UntrustedRoot": "kök sertifika güvenilir değil", "PartialChain": "zincir tamamlanamadı (ara sertifika eksik)",
+            "Revoked": "sertifika iptal edilmiş", "NotTimeValid": "tarih geçerli değil", "NotSignatureValid": "imza geçersiz",
+            "RevocationStatusUnknown": "iptal durumu denetlenemedi", "OfflineRevocation": "iptal sunucusuna ulaşılamadı"}
+
+
+def _win_chain(der):
+    """Sertifika zincirini Windows'un kendi doğrulayıcısıyla (tarayıcıların kullandığı) denetler. -> (güvenilir, neden)"""
+    rows = ps_json(
+        "$c=[System.Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String($env:GOZCU_CERT));"
+        " $ch=[System.Security.Cryptography.X509Certificates.X509Chain]::new();"
+        " $ch.ChainPolicy.RevocationMode='NoCheck'; $ok=$ch.Build($c);"
+        " [pscustomobject]@{ ok=$ok; st=@($ch.ChainStatus | ForEach-Object { \"$($_.Status)\" }) -join ',' } | ConvertTo-Json -Compress",
+        timeout=40, env_extra={"GOZCU_CERT": base64.b64encode(der).decode()})
+    if not rows:
+        raise RuntimeError("yanıt yok")
+    st = [x for x in str(rows[0].get("st") or "").split(",") if x and x != "NoError"]
+    return bool(rows[0].get("ok")), ", ".join(CHAIN_TR.get(x, x) for x in st)
+
+
+ADDR_TOOLS = {"rdap": "kayıt bilgisi", "dns": "DNS kayıtları", "tls": "sertifika", "ping": "ping", "trace": "rota izleme"}
+
+
+def post_addr_lookup(b):
+    """Çevrimiçi sorgu: yalnızca kullanıcı düğmeye basınca, tek hedef, tek araç."""
+    kind, val = addrinfo.parse_target(b.get("q"))
+    tool = str(b.get("tool") or "")
+    if not kind:
+        return {"ok": False, "error": "Geçerli bir IP adresi ya da alan adı yazın"}
+    if tool not in ADDR_TOOLS:
+        return {"ok": False, "error": "Bilinmeyen sorgu"}
+    try:
+        if tool == "rdap":
+            data = addrinfo.rdap(kind, val)
+        elif tool == "dns":
+            data = {"records": _dns_records(kind, val)}
+        elif tool == "tls":
+            data = addrinfo.tls_cert(kind, val, verify_chain=_win_chain)
+        elif tool == "ping":
+            data = {"text": addrinfo.ping(val)}
+        else:
+            data = {"text": addrinfo.traceroute(val)}
+    except RuntimeError as e:
+        return {"ok": False, "error": str(e)}
+    MON.add_event("action", "info", f"Adres sorgusu ({ADDR_TOOLS[tool]}): {val}")
+    return {"ok": True, "tool": tool, "data": data}
+
+
 # ---- Yerel ağda yeni cihaz izleyici
 def _lan_watch():
     t0 = time.time()
@@ -4309,7 +4483,7 @@ GET_ROUTES = {
     "/api/network": api_network, "/api/security": api_security, "/api/scan": api_scan_status,
     "/api/drives": api_drives, "/api/token": lambda q: {"token": TOKEN}, "/api/ping": lambda q: {"app": "gozcu"}, "/api/tray": lambda q: {"on": TRAY is not None, "ok": bool(TRAY and TRAY.ok), "status": TRAY.status if TRAY else "kapalı", "tip": tray_tip()}, "/api/suppress": api_suppress, "/api/trustports": api_trustports, "/api/alerts": api_alerts, "/api/alerthistory": api_alerthistory, "/api/autostart": api_autostart, "/api/baseline": api_baseline,
     "/api/cleanup": api_cleanup,
-    "/api/settings": api_settings, "/api/prochist": api_prochist, "/api/summary": api_summary, "/api/hosts": api_hosts, "/api/reshist": api_reshist, "/api/version": api_version, "/api/geo": api_geo,
+    "/api/settings": api_settings, "/api/addr": api_addr, "/api/prochist": api_prochist, "/api/summary": api_summary, "/api/hosts": api_hosts, "/api/reshist": api_reshist, "/api/version": api_version, "/api/geo": api_geo,
     "/api/thermal": lambda q: THERMAL.summary(points=int((q.get("points") or ["720"])[0])) if THERMAL is not None else {"status": "yok"},
 }
 POST_ROUTES = {
@@ -4318,7 +4492,7 @@ POST_ROUTES = {
     "/api/scan/cancel": post_scan_cancel, "/api/elevate": post_elevate, "/api/alerts/clear": post_clear_alerts,
     "/api/suspend": post_suspend, "/api/priority": post_priority, "/api/baseline/save": post_baseline_save,
     "/api/cleanup": post_cleanup,
-    "/api/settings": post_settings, "/api/update/check": post_update_check, "/api/update/install": post_update_install, "/api/notify/summary": post_summary_send,
+    "/api/settings": post_settings, "/api/update/check": post_update_check, "/api/update/install": post_update_install, "/api/notify/summary": post_summary_send, "/api/addr/lookup": post_addr_lookup,
     "/api/hosts/block": post_hosts_block, "/api/hosts/unblock": post_hosts_unblock, "/api/hosts/line": post_hosts_line, "/api/geo/download": post_geo_download,
 }
 

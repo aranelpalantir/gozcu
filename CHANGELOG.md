@@ -6,6 +6,9 @@ Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürü
 
 ### Yeni
 
+- **Adres inceleme:** tablolardaki bir IP ya da alan adına tıklayınca (ya da `Ctrl+K` ile yazınca) o adres hakkında Gözcü'nün bildikleri görünür:
+  ülke ve kuruluş, hangi programların bağlandığı, ne kadar veri aktarıldığı, engelli olup olmadığı. İsterseniz tek tek çevrimiçi sorgu yapabilirsiniz:
+  kayıt bilgisi, DNS kayıtları, sertifika, ping ve rota izleme. Çevrimiçi sorgular yalnızca düğmesine bastığınızda çalışır.
 - **Program bazlı kaynak geçmişi:** Genel Bakış'ta 1 saat / 24 saat / 7 gün seçiliyken o aralıkta en çok CPU kullanan programlar listelenir:
   ortalama CPU, en yüksek dakika ve saati, en yüksek bellek ve zaman içindeki CPU grafiği.
 - **Günlük Telegram özeti:** Telegram penceresinde seçtiğiniz saatte günde bir kez tek mesaj: son 24 saatin uyarıları, sistemdeki değişiklikler,

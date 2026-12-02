@@ -6,8 +6,8 @@
 
 Gözcü ("watchman" in Turkish; formerly *SysDash*) is a local Windows dashboard that shows what is happening on your machine at a glance:
 processes, network connections, per-process traffic, DNS queries and the Windows Firewall. It runs a small web server on `127.0.0.1` only and,
-by default, sends nothing off your computer. It goes online only for three things you opt into or trigger yourself: **Telegram notifications** (to your own bot),
-the **update check** (reads GitHub's public release list; off by default) and the **download IP database** button (db-ip.com).
+by default, sends nothing off your computer. It goes online only for things you opt into or trigger yourself: **Telegram notifications** (to your own bot),
+the **update check** (reads GitHub's public release list; off by default), the **download IP database** button (db-ip.com) and the on-demand lookups of the **address inspector**.
 Country/ASN lookups use an offline database, so lookups never leave your machine.
 
 > **Status: beta (v0.5.x).** Some admin-only features (country blocking, start-at-boot, firewall restore) have had limited testing.
@@ -30,6 +30,9 @@ Country/ASN lookups use an offline database, so lookups never leave your machine
 - **Heat & power:** every 20 s, the CPU's actual performance, frequency, the firmware **performance limit** (a *static* low limit — power profile/BIOS — is told apart from *real throttling* below its usual value and from slowdowns under load; only the latter alert), ACPI temperature (when the machine reports it) and battery state, read from
   Windows performance counters (no admin needed). Samples are fsync'ed to `thermal.jsonl` (7 days) so the state right before a **sudden shutdown** survives it; unexpected shutdowns
   (Kernel-Power 41, last 14 days) are listed with the last sample taken before each one, and raise a high-priority alert on the next start. Many laptops do not report a real CPU temperature; the card says so.
+- **Address inspector:** click any IP or domain (or type one in the command palette) to see what Gözcü already knows offline — country/ASN, known names,
+  which programs talked to it and how much, whether it is blocked — plus one-at-a-time online lookups you trigger yourself: registration data (RDAP, flags
+  very young domains), DNS records, the TLS certificate (validated with the Windows chain engine), ping and traceroute. No port scanning of internet hosts.
 - **Daily Telegram summary:** pick an hour in the Telegram dialog to get one message a day with the last 24 hours' alerts, what changed on the system,
   CPU/memory, nearly-full disks and the top data users (sent later the same day if the PC was off at that hour).
 - **PIN lock:** optional; when set, the dashboard, all data and all actions require the PIN. It is enforced by the server, not the page: while locked not even

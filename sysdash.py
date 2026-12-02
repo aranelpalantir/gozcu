@@ -1080,6 +1080,7 @@ class Monitor(threading.Thread):
                              "net_total": {"recv": net.bytes_recv, "sent": net.bytes_sent}}
         if self.ready:      # ilk turun CPU/hız değerleri anlamsızdır (önceki ölçüm yok)
             RESHIST.add(now, cpu, vm.percent, down, up, dr, dw)
+            PROCHIST.add(now, procs.values())
 
     # ---- Windows Guvenlik Duvarı log dosyasi
     def tail_fwlog(self):
@@ -1287,12 +1288,25 @@ from reshist import ResHistory   # noqa: E402
 RESHIST = ResHistory(os.path.join(APP_DIR, "reshist.jsonl"))
 
 
-def api_reshist(q):
+def _hours(q):
     try:
         hours = float((q.get("hours") or ["24"])[0])
     except ValueError:
         hours = 24.0
-    return RESHIST.query(max(0.25, min(168.0, hours)))
+    return max(0.25, min(168.0, hours))
+
+
+def api_reshist(q):
+    return RESHIST.query(_hours(q))
+
+
+# ---- Program bazlı kaynak geçmişi: her dakikanın en çok CPU / bellek kullanan programları (7 gün)
+from prochist import ProcHistory   # noqa: E402
+PROCHIST = ProcHistory(os.path.join(APP_DIR, "prochist.jsonl"))
+
+
+def api_prochist(q):
+    return PROCHIST.query(_hours(q))
 
 
 # ---- Sürüm ve güncelleme denetimi (otomatik denetim varsayılan olarak kapalı)
@@ -2812,7 +2826,7 @@ def tray_stop():
 
 def post_quit(b):
     for fn in (lambda: NETWATCH and NETWATCH.save(), lambda: NETTRACE and NETTRACE.stop(), lambda: RESHIST.flush(),
-               tray_stop):
+               lambda: PROCHIST.flush(), tray_stop):
         try:
             fn()
         except Exception:
@@ -4295,7 +4309,7 @@ GET_ROUTES = {
     "/api/network": api_network, "/api/security": api_security, "/api/scan": api_scan_status,
     "/api/drives": api_drives, "/api/token": lambda q: {"token": TOKEN}, "/api/ping": lambda q: {"app": "gozcu"}, "/api/tray": lambda q: {"on": TRAY is not None, "ok": bool(TRAY and TRAY.ok), "status": TRAY.status if TRAY else "kapalı", "tip": tray_tip()}, "/api/suppress": api_suppress, "/api/trustports": api_trustports, "/api/alerts": api_alerts, "/api/alerthistory": api_alerthistory, "/api/autostart": api_autostart, "/api/baseline": api_baseline,
     "/api/cleanup": api_cleanup,
-    "/api/settings": api_settings, "/api/summary": api_summary, "/api/hosts": api_hosts, "/api/reshist": api_reshist, "/api/version": api_version, "/api/geo": api_geo,
+    "/api/settings": api_settings, "/api/prochist": api_prochist, "/api/summary": api_summary, "/api/hosts": api_hosts, "/api/reshist": api_reshist, "/api/version": api_version, "/api/geo": api_geo,
     "/api/thermal": lambda q: THERMAL.summary(points=int((q.get("points") or ["720"])[0])) if THERMAL is not None else {"status": "yok"},
 }
 POST_ROUTES = {

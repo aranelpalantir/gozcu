@@ -72,6 +72,10 @@ main{overflow:auto;min-width:0}
 @media(max-width:900px){.two,.three{grid-template-columns:1fr}.app{grid-template-columns:64px 1fr}nav a span,.brand div,.sidefoot{display:none}}
 .chart{width:100%;height:170px;display:block}
 .legend{display:flex;gap:14px;font-size:12px;color:var(--muted);margin-top:6px}
+.phrow{display:grid;grid-template-columns:minmax(140px,1.4fr) minmax(120px,2fr) 70px minmax(150px,1fr) 90px;gap:14px;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)}
+.phrow:last-child{border-bottom:0}.phhead{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;padding-top:0}
+.phn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.phn .bar{display:block}.phc{width:100%;height:28px;display:block}
+@media(max-width:900px){.phrow{grid-template-columns:1fr 70px 90px}.phrow>:nth-child(2),.phrow>:nth-child(4){display:none}}
 .legend i{display:inline-block;width:10px;height:3px;border-radius:2px;margin-right:5px;vertical-align:middle}
 .mono{font-family:var(--mono);font-size:12px}
 .muted{color:var(--muted)}.dim{color:var(--dim)}
@@ -278,6 +282,8 @@ kbd{font:11px var(--mono);background:var(--panel2);border:1px solid var(--border
         <div class="card"><h3>Ağ trafiği <span class="r muted" id="nettot"></span></h3><canvas class="chart" id="ch-net"></canvas>
           <div class="legend"><span><i style="background:var(--ok)"></i>İndirme</span><span><i style="background:var(--warn)"></i>Yükleme</span></div></div>
       </div>
+      <div class="card" style="margin-top:14px" id="phcard" hidden><h3>Bu aralıkta en çok CPU kullanan programlar <span class="r muted" id="phinfo"></span></h3>
+        <div id="phlist"></div></div>
       <div class="grid two" style="margin-top:14px" id="throw" hidden>
         <div class="card"><h3>Isı ve güç <span class="r muted" id="thinfo"></span></h3>
           <div id="thnow" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px"></div>
@@ -858,13 +864,24 @@ function plist(el, arr, val, bar){ const mx=Math.max(1,...arr.map(bar)); el.inne
 $("#insights").addEventListener("click",e=>{ const r=e.target.closest("[data-go]"); if(r) location.hash=r.dataset.go; });
 ["#topcpu","#topmem","#topio"].forEach(s=>$(s).addEventListener("click",e=>{const r=e.target.closest("[data-pid]"); if(r) openProc(+r.dataset.pid);}));
 function alertRow(a){ return `<div class="li"><div class="n" title="${esc(a.msg)}"><span class="dot ${a.level==="high"?"bad":"warn"}"></span>&nbsp; ${esc(a.msg)}</div><div class="dim mono">${tm(a.t)}</div></div>`; }
-let OVR=+lsGet("sysdash.ovrange","0")||0, RH=null, RHT=0;
+let OVR=+lsGet("sysdash.ovrange","0")||0, RH=null, RHT=0, PH=null;
 const OVRANGES=[[0,"Canlı (6 dk)"],[1,"1 saat"],[24,"24 saat"],[168,"7 gün"]];
 function paintOvRange(){ $("#ovrange").innerHTML=OVRANGES.map(([h,l])=>`<span class="chip${h===OVR?" on":""}" data-h="${h}">${l}</span>`).join(""); }
 async function loadResHist(){ if(!OVR) return; if(RH && RH.hours===OVR && Date.now()-RHT<60000) return;
-  try{ const r=await api("/api/reshist?hours="+OVR); if(r && r.t){ RH=r; RHT=Date.now(); } }catch(e){} }
+  try{ const r=await api("/api/reshist?hours="+OVR); if(r && r.t){ RH=r; RHT=Date.now(); } }catch(e){}
+  try{ const p=await api("/api/prochist?hours="+OVR); if(p && p.top) PH=p; }catch(e){} }
+function renderProcHist(show){ const card=$("#phcard"); const P=show&&PH&&PH.hours===OVR&&PH.top.length?PH:null; card.hidden=!P; if(!P) return;
+  $("#phinfo").textContent=`${dt(P.from)} → ${dt(P.to)} · aynı adlı işlemler tek program sayılır · CPU tüm çekirdeklere göre`;
+  const mx=Math.max(1,...P.top.map(x=>x.avg));
+  $("#phlist").innerHTML=`<div class="phrow phhead"><span>Program</span><span>CPU (zaman içinde)</span><span>Ortalama</span><span>En yüksek dakika</span><span>En yüksek bellek</span></div>`+
+    P.top.map((x,i)=>`<div class="phrow"><span class="phn" title="${esc(x.name)}"><b>${esc(x.name)}</b><span class="bar" style="margin-top:3px"><i style="width:${(x.avg/mx*100).toFixed(1)}%"></i></span></span>
+      <canvas class="phc" data-i="${i}"></canvas><span class="mono">${pct(x.avg)}</span>
+      <span class="mono" title="Bu programın en çok CPU kullandığı dakika">${pct(x.peak)} <span class="dim">${dt(x.peak_t).slice(0,-3)}</span></span><span class="mono">${bytes(x.mem_mb*1048576)}</span></div>`).join("");
+  const top=Math.max(5,...P.top.map(x=>x.peak))*1.1;
+  $$("#phlist .phc").forEach(cv=>line(cv,[{d:P.top[+cv.dataset.i].series,c:"#4cc2ff"}],{max:top})); }
+
 $("#ovrange").onclick=async e=>{ const c=e.target.closest(".chip"); if(!c) return; OVR=+c.dataset.h; lsSet("sysdash.ovrange",String(OVR)); paintOvRange();
-  RH=null; await loadResHist(); if(OV) renderOverview(OV); };
+  RH=null; PH=null; await loadResHist(); if(OV) renderOverview(OV); };
 paintOvRange();
 function renderOverview(o){
   const h=o.hist;
@@ -892,7 +909,7 @@ function renderOverview(o){
     line($("#ch-net"),[{d:h.down,c:"#3fb950"},{d:h.up,c:"#e3b341"}],{axis:true,fmt:v=>rate(v),n:180});
     $("#ovrangecap").textContent = OVR ? "Henüz kayıtlı geçmiş yok — dakikada bir nokta birikir; şimdilik canlı görünüm" : "";
   }
-  $("#lg-cpumax").hidden=!R;
+  $("#lg-cpumax").hidden=!R; renderProcHist(!!R);
   $("#cpuinfo").textContent=o.cpu_name||""; $("#nettot").textContent=`↓ ${rate(o.down)}  ↑ ${rate(o.up)}`;
   $("#insights").innerHTML = (o.insights||[]).map(i=>`<div class="li" ${i.go?`data-go="${i.go}" style="cursor:pointer"`:""}><div style="white-space:normal"><span class="dot ${i.l==="bad"?"bad":i.l==="warn"?"warn":i.l==="ok"?"ok":"info"}"></span>&nbsp; ${esc(i.t)}</div>${i.go?'<span class="dim">→</span>':"<span></span>"}</div>`).join("");
   const gmx=Math.max(1,...(o.groups||[]).map(g=>g.mem));

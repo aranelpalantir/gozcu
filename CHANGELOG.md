@@ -6,6 +6,8 @@ Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürü
 
 ### Yeni
 
+- **Program bazlı kaynak geçmişi:** Genel Bakış'ta 1 saat / 24 saat / 7 gün seçiliyken o aralıkta en çok CPU kullanan programlar listelenir:
+  ortalama CPU, en yüksek dakika ve saati, en yüksek bellek ve zaman içindeki CPU grafiği.
 - **Günlük Telegram özeti:** Telegram penceresinde seçtiğiniz saatte günde bir kez tek mesaj: son 24 saatin uyarıları, sistemdeki değişiklikler,
   CPU/bellek, dolmak üzere olan diskler ve en çok veri kullanan programlar. Varsayılan kapalı.
 - **PIN ile panel kilidi:** isteğe bağlı. Açıldığında panel, veriler ve eylemler PIN girilmeden kullanılamaz; denetim Gözcü'nün kendisinde yapıldığı için

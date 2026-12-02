@@ -43,7 +43,8 @@ Country/ASN lookups use an offline database, so lookups never leave your machine
   entries are listed; redirects to internet addresses and lines cutting off security/update sites are flagged and can be disabled without deleting them.
   Entries added by anything else raise an alert. Not a general hosts editor; has no effect in browsers using secure DNS (DoH).
 - **Resource history:** the overview CPU / memory / network charts can show the last **1 hour / 24 hours / 7 days** besides the live view; per-minute averages
-  (plus the per-minute CPU peak) are kept for 7 days in `reshist.jsonl` and survive restarts.
+  (plus the per-minute CPU peak) are kept for 7 days in `reshist.jsonl` and survive restarts. For the same range a per-program table shows average CPU,
+  the peak minute and when it happened, peak memory and a CPU sparkline (processes with the same name count as one program; `prochist.jsonl`).
 - **Settings:** CPU / memory / disk / temperature alert thresholds are adjustable from the dashboard (`settings.json`). The installed version is shown in the
   sidebar; in the prebuilt `Gozcu.exe` (not when run from source) there is a manual *check for updates* link, and an optional daily check (off by default). Nothing is downloaded on its own: when a newer release exists you get a link to the release page and a *download and install* action which,
   after you confirm, downloads the new `Gozcu.exe` from the GitHub release, checks it against the release's SHA-256, swaps it in for the running file and restarts

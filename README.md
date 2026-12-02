@@ -61,6 +61,9 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
 - **CSV dışa aktarma**: tablo araç çubuklarındaki “⬇ CSV” (filtrelenmiş kayıtlar, Excel uyumlu).
 - **Uzun süreli kaynak geçmişi** (Genel Bakış → *Grafik aralığı*): CPU, bellek ve ağ grafikleri canlı (6 dk) yanında **1 saat / 24 saat / 7 gün** gösterir.
   Dakikalık ortalamalar `reshist.jsonl` dosyasında 7 gün tutulur; Gözcü yeniden başlasa da geçmiş kalır. CPU için dakikadaki en yüksek değer ayrıca çizilir.
+- **Program bazlı geçmiş**: aynı aralık seçiliyken *Bu aralıkta en çok CPU kullanan programlar* kartı çıkar: program başına ortalama CPU, en yüksek
+  dakika ve saati, en yüksek bellek ve zaman içindeki CPU grafiği (“dün gece CPU'yu kim kullandı?”). Aynı adlı işlemler tek program sayılır;
+  her dakikanın yalnızca en çok kaynak kullanan programları `prochist.jsonl` dosyasında 7 gün saklanır.
 - **Ayarlar** (sol alttaki ⚙): CPU / bellek / disk / sıcaklık uyarı eşikleri ve eşiğin üzerinde kalma süresi panelden değiştirilir (`settings.json`).
 - **Sürüm ve güncelleme denetimi** (yalnızca `Gozcu.exe`; kaynak koddan çalışan kopyada yalnızca sürüm görünür): sol altta kurulu sürüm görünür; *güncelleme var mı?* bağlantısı GitHub'daki sürümlere bakar. Ayarlar'dan günde bir
   otomatik denetim açılabilir (varsayılan kapalı). Hiçbir şey kendiliğinden indirilmez ya da kurulmaz. Yeni sürüm varsa sürüm sayfasının bağlantısı ve
@@ -156,7 +159,7 @@ Panel normal kullanıcıyla da çalışır; sol alttaki **“Yönetici olarak ye
 
 ## Yerel veri dosyaları (depoya girmez)
 
-`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json`, `thermal.jsonl`, `thermal_state.json`, `reshist.jsonl`, `settings.json`, `persist_snapshot.json`, `pin.json`, `summary_state.json` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
+`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json`, `thermal.jsonl`, `thermal_state.json`, `reshist.jsonl`, `prochist.jsonl`, `settings.json`, `persist_snapshot.json`, `pin.json`, `summary_state.json` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
 Hepsi yalnızca bu bilgisayarda durur. İndirdiğiniz IP veritabanları için `geodata/README.md`'ye bakın.
 
 ## Geliştirme ve testler

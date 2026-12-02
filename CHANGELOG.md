@@ -2,7 +2,7 @@
 
 Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürüm sayfasındaki notlar bu dosyadaki ilgili bölümden alınır.
 
-## Sonraki sürüm
+## v0.6.0
 
 ### Yeni
 
@@ -39,6 +39,16 @@ Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürü
 
 - Sayfa yenilenirken yarıda kesilen istekler sunucu günlüğüne hata olarak yazılıyordu.
 - Güvenlik Kontrolü, hosts dosyasındaki her bilinmeyen kaydı şüpheli sayıyordu; artık yerel ağ, Tailscale ve engelleme satırları ayırt ediliyor.
+
+### Notlar
+
+- v0.5.0 kullanıyorsanız panelin sol altındaki *güncelleme var mı?* → *indir ve kur* ile güncelleyebilirsiniz; daha eski sürümlerde
+  `Gozcu.exe` dosyasını bir kez elle değiştirmeniz gerekir.
+- Yeni izleyicilerin çoğu ilk açılışta mevcut durumu referans olarak sessizce kaydeder (başlangıç öğeleri, kök sertifikalar, klavyeler,
+  ağdaki cihazlar); uyarılar bundan sonraki değişiklikler içindir.
+- Oturum açma denemeleri, alan adı engelleme ve “yeniden başlatınca sil” yönetici yetkisi ister.
+- İnternete yalnızca sizin başlattığınız işler çıkar: Telegram, güncelleme denetimi, IP veritabanı / üretici listesi indirme ve adres incelemedeki
+  çevrimiçi sorgular.
 
 ## v0.5.0
 

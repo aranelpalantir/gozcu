@@ -10,7 +10,7 @@ by default, sends nothing off your computer. It goes online only for things you 
 the **update check** (reads GitHub's public release list; off by default), the **download IP database** button (db-ip.com) and the on-demand lookups of the **address inspector**.
 Country/ASN lookups use an offline database, so lookups never leave your machine.
 
-> **Status: beta (v0.5.x).** Some admin-only features (country blocking, start-at-boot, firewall restore) have had limited testing.
+> **Status: beta (v0.6.x).** Some admin-only features (country blocking, start-at-boot, firewall restore) have had limited testing.
 > The user interface is in **Turkish**. See [SECURITY.md](SECURITY.md) to report bugs or vulnerabilities.
 
 > **Warning:** the dashboard can add/remove firewall rules, cut your internet access and terminate processes. Use it only on your own machine and

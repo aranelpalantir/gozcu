@@ -1361,6 +1361,7 @@ def _update_install():
         UPD_INST.update(state="err", msg=f"Yeni sürüm kuruldu ama başlatılamadı ({e}). Gözcü'yü kapatıp yeniden açın.")
         return
     time.sleep(1.5)        # panel "yeniden başlatılıyor" durumunu görebilsin
+    tray_stop()
     os._exit(0)
 
 
@@ -2681,8 +2682,49 @@ def post_autostart(b):
     return {"ok": True, "on": True}
 
 
+# ---- Sistem tepsisi simgesi (paneli aç / durum / kapat)
+TRAY = None
+
+
+def tray_tip():
+    al = list(MON.alerts)
+    high = sum(1 for a in al if a.get("level") == "high")
+    if NETCUT["on"]:
+        state = "İNTERNET KESİK"
+    elif al:
+        state = f"{len(al)} aktif uyarı" + (f" ({high} yüksek öncelikli)" if high else "")
+    else:
+        state = "çalışıyor, uyarı yok"
+    return "Gözcü" + (f" :{PORT}" if PORT != 8799 else "") + " — " + state
+
+
+def tray_start():
+    """Simgeyi başlatır; masaüstü yoksa ya da --no-tray / GOZCU_NO_TRAY verildiyse sessizce atlar."""
+    global TRAY
+    if "--no-tray" in sys.argv or os.environ.get("GOZCU_NO_TRAY"):
+        return
+    try:
+        from tray import Tray
+        TRAY = Tray(os.path.join(RES_DIR, "gozcu.ico"), tray_tip,
+                    lambda: webbrowser.open(f"http://127.0.0.1:{PORT}"), lambda: post_quit({}))
+        TRAY.start()
+    except Exception:
+        traceback.print_exc()
+        TRAY = None
+
+
+def tray_stop():
+    """Süreç kapanmadan önce simgeyi kaldırır (yoksa üzerine gelinene dek 'hayalet' simge kalır)."""
+    try:
+        if TRAY is not None:
+            TRAY.stop()
+    except Exception:
+        pass
+
+
 def post_quit(b):
-    for fn in (lambda: NETWATCH and NETWATCH.save(), lambda: NETTRACE and NETTRACE.stop(), lambda: RESHIST.flush()):
+    for fn in (lambda: NETWATCH and NETWATCH.save(), lambda: NETTRACE and NETTRACE.stop(), lambda: RESHIST.flush(),
+               tray_stop):
         try:
             fn()
         except Exception:
@@ -3738,7 +3780,7 @@ def post_elevate(b):
     r = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, params, wdir, 1)
     if r <= 32:
         return {"ok": False, "error": "Yükseltme iptal edildi"}
-    threading.Timer(1.0, lambda: os._exit(0)).start()
+    threading.Timer(1.0, lambda: (tray_stop(), os._exit(0))).start()
     return {"ok": True}
 
 
@@ -4163,7 +4205,7 @@ GET_ROUTES = {
     "/api/connections": api_connections, "/api/ports": api_ports, "/api/events": api_events,
     "/api/firewall": api_firewall, "/api/fwlog": api_fwlog, "/api/etw": api_etw, "/api/etwhist": api_etwhist, "/api/etwproc": api_etwproc, "/api/etwdns": api_etwdns, "/api/timeline": api_timeline, "/api/fwhealth": api_fwhealth, "/api/notify": api_notify, "/api/fwbackups": api_fwbackups,"/api/startup": api_startup,
     "/api/network": api_network, "/api/security": api_security, "/api/scan": api_scan_status,
-    "/api/drives": api_drives, "/api/token": lambda q: {"token": TOKEN}, "/api/ping": lambda q: {"app": "gozcu"}, "/api/suppress": api_suppress, "/api/trustports": api_trustports, "/api/alerts": api_alerts, "/api/alerthistory": api_alerthistory, "/api/autostart": api_autostart, "/api/baseline": api_baseline,
+    "/api/drives": api_drives, "/api/token": lambda q: {"token": TOKEN}, "/api/ping": lambda q: {"app": "gozcu"}, "/api/tray": lambda q: {"on": TRAY is not None, "ok": bool(TRAY and TRAY.ok), "status": TRAY.status if TRAY else "kapalı", "tip": tray_tip()}, "/api/suppress": api_suppress, "/api/trustports": api_trustports, "/api/alerts": api_alerts, "/api/alerthistory": api_alerthistory, "/api/autostart": api_autostart, "/api/baseline": api_baseline,
     "/api/cleanup": api_cleanup,
     "/api/settings": api_settings, "/api/hosts": api_hosts, "/api/reshist": api_reshist, "/api/version": api_version, "/api/geo": api_geo,
     "/api/thermal": lambda q: THERMAL.summary(points=int((q.get("points") or ["720"])[0])) if THERMAL is not None else {"status": "yok"},
@@ -4356,12 +4398,15 @@ def main():
     print(f"  Yetki: {'YÖNETİCİ' if ADMIN else 'standart kullanıcı'}")
     print("  Kapatmak için bu pencerede Ctrl+C")
     print("=" * 60)
+    tray_start()
     if not no_browser:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        tray_stop()
 
 
 if __name__ == "__main__":

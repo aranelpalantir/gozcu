@@ -32,7 +32,7 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
 
 - **Yönetici modu:** ağ izleme, güvenlik duvarı ve açılışta başlatma için yönetici gerekir. `Gozcu.exe`'ye sağ tıklayıp *Yönetici olarak çalıştır* deyin ya da panelde sol alttaki *Yönetici olarak yeniden başlat* düğmesini kullanın.
 - **Verileriniz:** ayarlar, yedekler ve geçmiş `%LOCALAPPDATA%\Gozcu` klasöründe durur. IP veritabanı için `geodata` klasörünü bu klasöre ya da `Gozcu.exe`'nin yanına koyun (`geodata/README.md`).
-- **Kapatmak için:** panelde sol alttaki *Gözcü'yü kapat*.
+- **Kapatmak için:** panelde sol alttaki *Gözcü'yü kapat* ya da tepsi simgesine sağ tıklayıp *Gözcü'yü kapat*.
 - **Windows SmartScreen / antivirüs uyarısı:** exe dijital olarak **imzalı değildir**, bu yüzden SmartScreen "Windows bilgisayarınızı korudu" diyebilir (*Daha fazla bilgi → Yine de çalıştır*), bazı antivirüsler de (PyInstaller ile paketlenen, güvenlik duvarı/ağ izleyen programlarda sık görülen) yanlış alarm verebilir. Emin olmak için `Gozcu.exe.sha256` ile karşılaştırın ya da kodu inceleyip kendiniz derleyin: `build.ps1` (64-bit Python gerekir; çıktı `dist\Gozcu.exe`). Sürüm dosyaları GitHub Actions ile bu depodaki koddan derlenir.
 
 ## Sekmeler
@@ -67,6 +67,8 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
   **indir ve kur** çıkar: onaylarsanız yeni `Gozcu.exe` GitHub sürümünden indirilir, sürümdeki SHA-256 özetiyle karşılaştırılır, çalışan dosyanın yerine konur
   ve Gözcü aynı portta, aynı yetkiyle yeniden başlar (eski dosya bir sonraki açılışa kadar `Gozcu.exe.old` olarak kalır). Exe'nin bulunduğu klasöre
   yazılamıyorsa Gözcü'yü yönetici olarak çalıştırın. Exe imzasız olduğundan özet denetimi yalnızca indirmenin bozulmadığını gösterir.
+- **Sistem tepsisi simgesi**: Gözcü çalışırken saatin yanında simgesi durur. Sol tık paneli açar, üzerine gelince aktif uyarı sayısı görünür,
+  sağ tık menüsünde *Paneli aç* ve *Gözcü'yü kapat* vardır. `--no-tray` argümanı ya da `GOZCU_NO_TRAY` ortam değişkeniyle kapatılır.
 - **Kalıcılık izleme**: yeni bir başlangıç öğesi, Microsoft dışı zamanlanmış görev ya da servis eklendiğinde (ya da komutu değiştiğinde) kendiliğinden uyarı verir;
   Gözcü kapalıyken yapılan değişiklikler bir sonraki açılışta bildirilir. Yalnızca sürüm numarası değişen kayıtlar (güncellemeler), tek seferlik `RunOnce`
   kayıtları ve kullanıcı başına servislerin oturum sonekleri uyarı üretmez; şüpheli klasörden çalışan ya da şüpheli komut içeren kayıt yüksek önceliklidir.

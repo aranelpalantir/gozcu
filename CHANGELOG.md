@@ -6,6 +6,7 @@ Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürü
 
 ### Yeni
 
+- **Sistem tepsisi simgesi:** sol tık paneli açar, üzerine gelince aktif uyarı sayısı görünür, sağ tık menüsünden Gözcü kapatılabilir.
 - **Kalıcılık izleme:** yeni bir başlangıç öğesi, zamanlanmış görev ya da servis eklendiğinde veya komutu değiştiğinde kendiliğinden uyarı verir;
   Gözcü kapalıyken yapılan değişiklikler bir sonraki açılışta bildirilir. Güncellemeler (yalnızca sürüm numarası değişenler) ve tek seferlik kurulum kayıtları uyarı üretmez.
 - **Alan adı engelleme:** Güvenlik Duvarı sekmesinden ya da DNS sorguları tablosundaki *Engelle* düğmesiyle bir alan adı hosts dosyası üzerinden engellenir

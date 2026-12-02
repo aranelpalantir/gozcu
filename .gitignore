@@ -13,6 +13,7 @@ thermal.jsonl
 thermal_state.json
 settings.json
 reshist.jsonl
+persist_snapshot.json
 backups/
 *.tmp
 *.bak

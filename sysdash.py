@@ -1831,20 +1831,20 @@ def security_checks():
     else:
         add("proxy", "Proxy ayarı", "ok", "Proxy tanımlı değil.")
 
-    hosts = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), r"System32\drivers\etc\hosts")
-    try:
-        with open(hosts, encoding="utf-8-sig", errors="replace") as f:
-            entries = [l.split("#")[0].strip() for l in f]
-        entries = [" ".join(e.split()) for e in entries if e]
-        benign = ("docker.internal", "kubernetes.docker.internal", "localhost", "wsl.localhost")
-        unknown = [e for e in entries if not any(b in e.lower() for b in benign)]
-        if unknown:
-            add("hosts", "hosts dosyası", "warn",
-                "Bilinmeyen yönlendirmeler: " + " | ".join(unknown[:15]) + (" ..." if len(unknown) > 15 else "") +
-                ". Bazı zararlılar güvenlik sitelerini engellemek veya sahte sitelere yönlendirmek için bu dosyayı değiştirir.")
+    try:      # hostsfile modülü dosyanın aşağısında içe aktarılır; bu işlev çağrıldığında yüklenmiştir
+        ents = hostsfile.parse(hostsfile.read()[0])
+        kinds = Counter(hostsfile.classify(e)[0] for e in ents)
+        risky = [f'{e["ip"]} {" ".join(e["names"])}' for e in ents if hostsfile.classify(e)[0] in ("bad", "warn")]
+        if risky:
+            add("hosts", "hosts dosyası", "bad" if kinds["bad"] else "warn",
+                "Şüpheli yönlendirmeler: " + " | ".join(risky[:15]) + (" ..." if len(risky) > 15 else "") +
+                ". Bazı zararlılar güvenlik sitelerini engellemek veya sahte sitelere yönlendirmek için bu dosyayı değiştirir. "
+                "Güvenlik Duvarı sayfasındaki hosts kartından devre dışı bırakabilirsiniz.")
         else:
-            add("hosts", "hosts dosyası", "ok",
-                ("Sadece bilinen kayıtlar (Docker/localhost): " + str(len(entries))) if entries else "Özel yönlendirme yok.")
+            parts = [f"{n} {t}" for n, t in ((kinds["ok"], "bilinen / yerel kayıt"), (kinds["block"], "engelleme satırı"),
+                                             (kinds["off"], "devre dışı satır")) if n]
+            add("hosts", "hosts dosyası", "ok", ("Şüpheli yönlendirme yok: " + ", ".join(parts) + ".") if parts
+                else "Özel yönlendirme yok.")
     except OSError as e:
         add("hosts", "hosts dosyası", "info", f"Okunamadı: {e}")
 
@@ -3930,6 +3930,198 @@ def post_cleanup(b):
     return {"ok": True, "freed": freed, "removed": removed, "skipped": skipped}
 
 
+# ---- Kalıcılık izleme (başlangıç öğesi / zamanlanmış görev / servis) ve hosts dosyası değişiklikleri
+import persist     # noqa: E402
+import hostsfile   # noqa: E402
+PERSIST_FILE = os.path.join(APP_DIR, "persist_snapshot.json")
+PERSIST_SECS = 180
+PWATCH = {"snap": None, "hosts": None}     # son görüntü; Gözcü'nün kendi hosts değişiklikleri "hosts"u günceller
+_hosts_lock = threading.Lock()
+
+
+def _cmd_suspicious(cmd):
+    low = str(cmd or "").lower()
+    return any(d in low for d in SUSPICIOUS_DIRS) or any(lvl == "high" and rx.search(low) for lvl, rx, _ in CMD_RULES_C)
+
+
+def _persist_collect():
+    st, e1 = CACHE["startup"].get(True)
+    tk, e2 = CACHE["tasks"].get(True)
+    sv, e3 = CACHE["services"].get(True)
+    # okunamayan liste görüntüye girmez: "hepsi silindi" diye yanlış olay üretmesin
+    return persist.snapshot(None if e1 else st, None if e2 else tk, None if e3 else sv, ignore_tasks=("\\" + TASK_NAME,))
+
+
+def _hosts_report(prev, entries, closed):
+    """hosts dosyasına Gözcü dışında eklenen / silinen kayıtlar için uyarı ve olay üretir."""
+    when = " (Gözcü kapalıyken)" if closed else ""
+    info = {}
+    for e in entries:
+        if e["gozcu"] or e["off"]:
+            continue
+        lvl, why = hostsfile.classify(e)
+        for n in e["names"]:
+            info[f'{e["ip"]} {n}'] = (lvl, why)
+    added = sorted(info.keys() - prev)
+    gone = prev - info.keys()
+    risky = [k for k in added if info[k][0] in ("bad", "warn")]
+    for k in risky[:10]:
+        lvl, why = info[k]
+        MON.add_alert(("hosts", k), "high" if lvl == "bad" else "warn",
+                      f"hosts dosyasına kayıt eklendi{when}: {k} — {why}", name="hosts")
+    if len(risky) > 10:
+        MON.add_alert(("hosts", "çok", len(risky), risky[10]), "warn",
+                      f"hosts dosyasına {len(risky) - 10} şüpheli kayıt daha eklendi{when}; Güvenlik Duvarı sayfasındaki listeye bakın",
+                      name="hosts")
+    quiet = len(added) - len(risky)
+    if quiet:
+        MON.add_event("hosts", "info", f"hosts dosyasına {quiet} kayıt eklendi{when} (engelleme ya da yerel adres)")
+    if gone:
+        MON.add_event("hosts", "info", f"hosts dosyasından {len(gone)} kayıt kaldırıldı{when}")
+    return set(info)
+
+
+def _persist_watch_loop():
+    closed = False
+    try:
+        with open(PERSIST_FILE, "r", encoding="utf-8") as f:
+            saved = json.load(f)
+        PWATCH["snap"] = saved.get("snap") or None
+        PWATCH["hosts"] = set(saved["hosts"]) if isinstance(saved.get("hosts"), list) else None
+        closed = True
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    time.sleep(20)          # açılıştaki yoğunluk geçsin
+    while True:
+        try:
+            cur = _persist_collect()
+            prev = PWATCH["snap"]
+            if prev is not None:
+                alerts, events = persist.diff(prev, cur, _cmd_suspicious, closed)
+                for key, lvl, msg, name in alerts:
+                    MON.add_alert(key, lvl, msg, name=name)
+                for lvl, msg in events:
+                    MON.add_event("persist", lvl, msg)
+            PWATCH["snap"] = {**(prev or {}), **cur}       # okunamayan kategori eski hâliyle kalır
+            try:
+                with _hosts_lock:
+                    entries = hostsfile.parse(hostsfile.read()[0])
+                    if PWATCH["hosts"] is None:
+                        PWATCH["hosts"] = hostsfile.foreign_keys(entries)
+                    else:
+                        PWATCH["hosts"] = _hosts_report(PWATCH["hosts"], entries, closed)
+            except OSError:
+                pass
+            closed = False
+            try:
+                tmp = PERSIST_FILE + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump({"t": time.time(), "snap": PWATCH["snap"], "hosts": sorted(PWATCH["hosts"] or [])}, f,
+                              ensure_ascii=False)
+                os.replace(tmp, PERSIST_FILE)
+            except OSError:
+                pass
+        except Exception:
+            traceback.print_exc()
+        time.sleep(PERSIST_SECS)
+
+
+# ---- hosts dosyası: alan adı engelleme (yalnızca Gözcü etiketli satırlar eklenir / silinir)
+def api_hosts(q):
+    try:
+        text = hostsfile.read()[0]
+    except OSError as e:
+        return {"ok": False, "error": f"hosts dosyası okunamadı: {e}", "blocked": [], "entries": [], "admin": ADMIN}
+    entries = hostsfile.parse(text)
+    rows = []
+    for e in entries:
+        if e["gozcu"]:
+            continue
+        lvl, why = hostsfile.classify(e)
+        rows.append({"n": e["n"], "ip": e["ip"], "names": e["names"], "off": e["off"], "raw": e["raw"],
+                     "level": lvl, "why": why})
+    order = {"bad": 0, "warn": 1, "off": 2, "block": 3, "ok": 4}
+    rows.sort(key=lambda r: (order.get(r["level"], 9), r["n"]))
+    return {"ok": True, "admin": ADMIN, "path": hostsfile.PATH, "blocked": hostsfile.blocked_domains(entries),
+            "entries": rows[:300], "total": len(rows),
+            "risky": sum(1 for r in rows if r["level"] in ("bad", "warn"))}
+
+
+def _hosts_backup():
+    """Değişiklikten önce hosts dosyasının kopyası backups/ klasörüne alınır (son 20 kopya tutulur)."""
+    try:
+        os.makedirs(BACKUP_DIR, exist_ok=True)
+        with open(hostsfile.PATH, "rb") as f:
+            raw = f.read()
+        with open(os.path.join(BACKUP_DIR, f"hosts-{time.strftime('%Y%m%d-%H%M%S')}.bak"), "wb") as f:
+            f.write(raw)
+        old = sorted(x for x in os.listdir(BACKUP_DIR) if re.fullmatch(r"hosts-\d{8}-\d{6}\.bak", x))
+        for x in old[:-20]:
+            os.remove(os.path.join(BACKUP_DIR, x))
+    except FileNotFoundError:
+        pass
+
+
+def _hosts_change(fn, what):
+    """fn(metin, satır_sonu) -> yeni metin | None. Yedek alır, yazar, DNS önbelleğini temizler."""
+    need_admin()
+    with _hosts_lock:
+        try:
+            text, enc, nl = hostsfile.read()
+            new = fn(text, nl)
+            if new is None:
+                return {"ok": False, "error": "Satır bulunamadı (dosya değişmiş olabilir); listeyi yenileyip yeniden deneyin"}
+            if new == text:
+                return {"ok": True, "unchanged": True}
+            _hosts_backup()
+            hostsfile.write(new, enc)
+        except OSError as e:
+            return {"ok": False, "error": "hosts dosyasına yazılamadı (salt okunur olabilir ya da bir güvenlik yazılımı "
+                                          f"koruyor olabilir): {e.strerror or e}"}
+        PWATCH["hosts"] = hostsfile.foreign_keys(hostsfile.parse(new))     # kendi değişikliğimiz uyarı üretmesin
+    try:
+        subprocess.run(["ipconfig", "/flushdns"], capture_output=True, creationflags=CREATE_NO_WINDOW, timeout=15)
+    except Exception:
+        pass
+    CACHE["security"].t = 0
+    MON.add_event("action", "warn", what)
+    return {"ok": True}
+
+
+def post_hosts_block(b):
+    d = hostsfile.normalize_domain(b.get("domain"))
+    if not d:
+        return {"ok": False, "error": "Geçerli bir alan adı yazın (ör. ornek.com). IP adresleri için Hızlı engelleme kullanılır."}
+    names = [d] + (["www." + d] if b.get("also_www") and not d.startswith("www.") and d.count(".") == 1 else [])
+    for n in names:
+        why = hostsfile.refuse_reason(n)
+        if why:
+            return {"ok": False, "error": why}
+
+    def fn(text, nl):
+        for n in names:
+            text = hostsfile.add_block(text, n, nl)
+        return text
+    r = _hosts_change(fn, f"Alan adı engellendi (hosts): {', '.join(names)}")
+    return {**r, "domains": names}
+
+
+def post_hosts_unblock(b):
+    d = hostsfile.normalize_domain(b.get("domain"))
+    if not d:
+        return {"ok": False, "error": "Geçersiz alan adı"}
+    return _hosts_change(lambda text, nl: hostsfile.remove_block(text, d, nl), f"Alan adı engeli kaldırıldı (hosts): {d}")
+
+
+def post_hosts_line(b):
+    raw, off = str(b.get("raw") or ""), bool(b.get("off"))
+    if not raw.strip():
+        return {"ok": False, "error": "Satır belirtilmedi"}
+    return _hosts_change(lambda text, nl: hostsfile.set_line_off(text, raw, off, nl),
+                         ("hosts satırı devre dışı bırakıldı: " if off else "hosts satırı yeniden etkinleştirildi: ")
+                         + raw.strip()[:160])
+
+
 # ---- Yerel ağda yeni cihaz izleyici
 def _lan_watch():
     t0 = time.time()
@@ -3973,7 +4165,7 @@ GET_ROUTES = {
     "/api/network": api_network, "/api/security": api_security, "/api/scan": api_scan_status,
     "/api/drives": api_drives, "/api/token": lambda q: {"token": TOKEN}, "/api/ping": lambda q: {"app": "gozcu"}, "/api/suppress": api_suppress, "/api/trustports": api_trustports, "/api/alerts": api_alerts, "/api/alerthistory": api_alerthistory, "/api/autostart": api_autostart, "/api/baseline": api_baseline,
     "/api/cleanup": api_cleanup,
-    "/api/settings": api_settings, "/api/reshist": api_reshist, "/api/version": api_version, "/api/geo": api_geo,
+    "/api/settings": api_settings, "/api/hosts": api_hosts, "/api/reshist": api_reshist, "/api/version": api_version, "/api/geo": api_geo,
     "/api/thermal": lambda q: THERMAL.summary(points=int((q.get("points") or ["720"])[0])) if THERMAL is not None else {"status": "yok"},
 }
 POST_ROUTES = {
@@ -3982,7 +4174,8 @@ POST_ROUTES = {
     "/api/scan/cancel": post_scan_cancel, "/api/elevate": post_elevate, "/api/alerts/clear": post_clear_alerts,
     "/api/suspend": post_suspend, "/api/priority": post_priority, "/api/baseline/save": post_baseline_save,
     "/api/cleanup": post_cleanup,
-    "/api/settings": post_settings, "/api/update/check": post_update_check, "/api/update/install": post_update_install, "/api/geo/download": post_geo_download,
+    "/api/settings": post_settings, "/api/update/check": post_update_check, "/api/update/install": post_update_install,
+    "/api/hosts/block": post_hosts_block, "/api/hosts/unblock": post_hosts_unblock, "/api/hosts/line": post_hosts_line, "/api/geo/download": post_geo_download,
 }
 
 
@@ -4135,6 +4328,7 @@ def main():
     if ADMIN and not (os.path.isdir(BACKUP_DIR) and any(_BK_RE.match(f) for f in os.listdir(BACKUP_DIR))):
         threading.Thread(target=lambda: fw_backup("ilk"), daemon=True).start()
     threading.Thread(target=_lan_watch, daemon=True).start()
+    threading.Thread(target=_persist_watch_loop, daemon=True).start()
     MON.start()
     if THERMAL is not None:
         THERMAL.start()

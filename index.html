@@ -434,6 +434,17 @@ kbd{font:11px var(--mono);background:var(--panel2);border:1px solid var(--border
         </div>
         <div class="card"><h3>Gözcü kuralları</h3><div id="sdrules" class="list"></div></div>
       </div>
+      <div class="grid two" style="margin-top:14px">
+        <div class="card"><h3>Alan adı engelleme <span class="r muted">hosts dosyası</span></h3>
+          <div class="toolbar" style="margin:0">
+            <input id="hostval" placeholder="ör. ornek.com" style="flex:1;min-width:200px" spellcheck="false" autocomplete="off">
+            <button class="danger" id="hostgo">Engelle</button>
+          </div>
+          <div class="muted" style="font-size:12px;margin-top:8px">Güvenlik duvarı alan adıyla engelleyemez; bu yüzden ad hosts dosyasına “# Gozcu” etiketiyle yazılır ve buradan tek tıkla kaldırılır. Alt alan adları ayrı engellenir. Güvenli DNS (DoH) kullanan tarayıcılarda ve adresi doğrudan kullanan programlarda etkisizdir. Yönetici yetkisi gerekir; her değişiklikten önce dosyanın yedeği alınır.</div>
+          <div id="hostblocked" class="list" style="margin-top:10px"></div>
+        </div>
+        <div class="card"><h3>Diğer hosts kayıtları <span class="r muted" id="hostinfo"></span></h3><div id="hostentries" class="list" style="max-height:280px;overflow:auto"></div></div>
+      </div>
       <div class="toolbar" style="margin-top:16px">
         <input type="search" id="ruleq" placeholder="Kural adı, program, port ara…">
         <select id="ruledir"><option value="">Gelen + giden</option><option value="in">Gelen</option><option value="out">Giden</option></select>
@@ -1182,7 +1193,7 @@ $("#portkpis").addEventListener("click",e=>{ const c=e.target.closest("[data-rea
 ["#portq","#portreach","#portbind","#porttcp"].forEach(s=>$(s).addEventListener("input",renderPorts));
 
 /* ================= CANLI AKIŞ ================= */
-const EVK = {alert:["Uyarı","bad"],listen:["Port açıldı","warn"],unlisten:["Port kapandı",""],conn_out:["Giden bağ.","info"],conn_in:["Gelen bağ.","vio"],proc_start:["İşlem başladı","ok"],proc_end:["İşlem bitti",""],action:["Kullanıcı eylemi","info"],fwchange:["Güvenlik duvarı","warn"]};
+const EVK = {alert:["Uyarı","bad"],listen:["Port açıldı","warn"],unlisten:["Port kapandı",""],conn_out:["Giden bağ.","info"],conn_in:["Gelen bağ.","vio"],proc_start:["İşlem başladı","ok"],proc_end:["İşlem bitti",""],action:["Kullanıcı eylemi","info"],fwchange:["Güvenlik duvarı","warn"],persist:["Kalıcılık","warn"],hosts:["hosts dosyası","warn"]};
 const EVON = new Set(["alert","listen","unlisten","conn_out","conn_in","proc_start","proc_end","action"]);
 let EVENTS=[], EVLAST=0, EVCUT=0;
 $("#evchips").innerHTML = Object.entries(EVK).map(([k,[l]])=>`<span class="chip on" data-k="${k}">${l} <span class="dim" id="evn-${k}"></span></span>`).join("");
@@ -1346,6 +1357,7 @@ function renderDns(){
     {k:"qtype",l:"Tür"},
     {k:"status",l:"Sonuç",s:r=>r.status==null?-1:r.status,f:r=>r.kind==="sorgu"?'<span class="dim">sorgu</span>':r.status===0?'<span class="tag ok">Çözüldü</span>':r.status===87?'<span class="tag" title="Windows çözümleyicisinin A+AAAA birleşik aramasındaki iç kaydı; gerçek yanıt AAAA satırında görünür">İç kayıt</span>':`<span class="tag bad">${esc(DNSERR[r.status]||("Hata "+r.status))}</span>`},
     {k:"results",l:"Yanıt",f:r=>`<span class="mono muted">${esc((r.results||"").replace(/type:\s*\d+\s*/g,"").replace(/::ffff:/g,"").slice(0,140))}</span>`},
+    {k:"blk",l:"",s:r=>0,f:r=>/^[a-z0-9_.-]+\.[a-z0-9-]+\.?$/i.test(r.name||"")?`<button class="sm" onclick="event.stopPropagation();hostBlock('${esc(String(r.name).replace(/\.$/,""))}')" title="Bu alan adını hosts dosyasıyla engelle">Engelle</button>`:""},
   ], rows, {sort:"id",max:800,empty:"Henüz DNS sorgusu görülmedi",click:r=>{ if(r.pid>0) openProc(r.pid); }});
   $("#dnscount").textContent=`${n} kayıt`;
 }
@@ -1415,7 +1427,30 @@ document.addEventListener("click",async e=>{
 
 /* ================= GÜVENLİK DUVARI ================= */
 let FWDATA=null;
+/* ---------- hosts: alan adı engelleme ---------- */
+let HOSTS=null;
+const HLV={bad:["bad","Güvenlik sitesi"],warn:["warn","Yönlendirme"],block:["","Engelleme"],ok:["ok","Bilinen"],off:["","Devre dışı"]};
+async function loadHosts(){ try{ HOSTS=await api("/api/hosts"); }catch(e){ return; } const h=HOSTS;
+  if(!h.ok){ $("#hostblocked").innerHTML=`<div class="empty bad">${esc(h.error)}</div>`; $("#hostentries").innerHTML=""; return; }
+  $("#hostblocked").innerHTML = h.blocked.length ? h.blocked.map(d=>`<div class="li"><div class="mono">${esc(d)}</div><button class="sm" data-hun="${esc(d)}">Engeli kaldır</button></div>`).join("")
+    : `<div class="empty">Gözcü'nün engellediği alan adı yok. Canlı Akış → DNS sorguları tablosundan da engelleyebilirsiniz.</div>`;
+  $("#hostinfo").textContent = h.total ? `${h.total} kayıt`+(h.risky?` · ${h.risky} şüpheli`:"")+(h.total>h.entries.length?` · ilk ${h.entries.length} gösteriliyor`:"") : "";
+  $("#hostentries").innerHTML = h.entries.length ? h.entries.map((e,i)=>`<div class="li"><div style="white-space:normal;min-width:0"><span class="tag ${HLV[e.level][0]}" title="${esc(e.why)}">${HLV[e.level][1]}</span> <span class="mono">${esc(e.ip)} ${esc(e.names.join(" "))}</span>${e.level==="bad"||e.level==="warn"?`<div class="muted" style="font-size:12px">${esc(e.why)}</div>`:""}</div>`+
+      (e.level==="ok"?"<span></span>":`<button class="sm" data-hline="${i}">${e.off?"Geri aç":"Devre dışı bırak"}</button>`)+`</div>`).join("")
+    : '<div class="empty">Başka kayıt yok.</div>'; }
+async function hostBlock(domain, askWww){ if(!ADMIN){ toast("Bunun için Gözcü'nün yönetici modunda çalışması gerekir",1); return; }
+  const d=String(domain||"").trim(); if(!d) return;
+  if(!await uiConfirm(`“${d}” alan adı bu bilgisayarda engellensin mi?\n\nAd hosts dosyasına yazılır; tüm programlar için geçerlidir ve Güvenlik Duvarı sayfasından tek tıkla kaldırılır. Güvenli DNS (DoH) kullanan tarayıcılarda etkisiz olabilir.`,{title:"Alan adını engelle",ok:"Engelle",danger:true})) return;
+  const r=await post("/api/hosts/block",{domain:d,also_www:!!askWww}); if(!r.ok){ toast(r.error,1); return; }
+  toast(r.unchanged?"Bu alan adı zaten engelli":`Engellendi: ${r.domains.join(", ")}`); $("#hostval").value=""; loadHosts(); }
+$("#hostgo").onclick=()=>hostBlock($("#hostval").value,true);
+$("#hostval").addEventListener("keydown",e=>{ if(e.key==="Enter") hostBlock($("#hostval").value,true); });
+$("#hostblocked").onclick=async e=>{ const b=e.target.closest("[data-hun]"); if(!b) return; const r=await post("/api/hosts/unblock",{domain:b.dataset.hun}); r.ok?toast("Engel kaldırıldı: "+b.dataset.hun):toast(r.error,1); loadHosts(); };
+$("#hostentries").onclick=async e=>{ const b=e.target.closest("[data-hline]"); if(!b||!HOSTS) return; const x=HOSTS.entries[+b.dataset.hline]; if(!x) return;
+  if(!x.off && !await uiConfirm(`Bu hosts satırı devre dışı bırakılsın mı?\n\n${x.ip} ${x.names.join(" ")}\n\nSatır silinmez, yorum satırı yapılır; buradan geri açabilirsiniz.`,{title:"hosts satırını devre dışı bırak",ok:"Devre dışı bırak",danger:false})) return;
+  const r=await post("/api/hosts/line",{raw:x.raw,off:!x.off}); r.ok?toast(x.off?"Satır yeniden etkin":"Satır devre dışı bırakıldı"):toast(r.error,1); loadHosts(); };
 async function loadFw(force){
+  loadHosts();
   FWDATA = await api("/api/firewall"+(force?"?force=1":""));
   const PN={Domain:"Etki alanı",Private:"Özel",Public:"Genel"};
   const act=FWDATA.net_profiles||[];

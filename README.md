@@ -67,6 +67,13 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
   **indir ve kur** çıkar: onaylarsanız yeni `Gozcu.exe` GitHub sürümünden indirilir, sürümdeki SHA-256 özetiyle karşılaştırılır, çalışan dosyanın yerine konur
   ve Gözcü aynı portta, aynı yetkiyle yeniden başlar (eski dosya bir sonraki açılışa kadar `Gozcu.exe.old` olarak kalır). Exe'nin bulunduğu klasöre
   yazılamıyorsa Gözcü'yü yönetici olarak çalıştırın. Exe imzasız olduğundan özet denetimi yalnızca indirmenin bozulmadığını gösterir.
+- **Kalıcılık izleme**: yeni bir başlangıç öğesi, Microsoft dışı zamanlanmış görev ya da servis eklendiğinde (ya da komutu değiştiğinde) kendiliğinden uyarı verir;
+  Gözcü kapalıyken yapılan değişiklikler bir sonraki açılışta bildirilir. Yalnızca sürüm numarası değişen kayıtlar (güncellemeler), tek seferlik `RunOnce`
+  kayıtları ve kullanıcı başına servislerin oturum sonekleri uyarı üretmez; şüpheli klasörden çalışan ya da şüpheli komut içeren kayıt yüksek önceliklidir.
+- **Alan adı engelleme (hosts)** (Güvenlik Duvarı sekmesi ve DNS sorguları tablosundaki *Engelle*): güvenlik duvarı alan adıyla engelleyemediği için ad
+  hosts dosyasına `# Gozcu` etiketiyle yazılır ve tek tıkla kaldırılır. Dosyadaki diğer kayıtlar listelenir; internetteki başka bir adrese yönlendiren ya da
+  güvenlik/güncelleme sitelerini kesen satırlar işaretlenir ve silinmeden devre dışı bırakılabilir. Dosyaya Gözcü dışında kayıt eklenirse uyarı verilir.
+  Her değişiklikten önce `backups/` klasörüne yedek alınır. Genel bir hosts düzenleyicisi değildir; güvenli DNS (DoH) kullanan tarayıcılarda etkisizdir.
 - **IP veritabanını panelden indir** (Ağ sekmesi): DB-IP Lite ülke/kuruluş dosyalarının en yenisini tek tıkla indirir ve yeniden başlatmadan yükler.
 - **Isı ve güç** (Genel Bakış): 20 sn'de bir işlemcinin gerçek performansı, frekansı, donanım yazılımının koyduğu **performans sınırı**, ACPI sıcaklığı (bilgisayar bildiriyorsa) ve pil durumu.
   Sınırın olağan değeri son ölçümlerden çıkarılır; **sabit** düşük sınır (güç profili/BIOS) ile o değerin altına inen **gerçek kısılma** ve yük altında yavaşlama ayrı gösterilir.
@@ -138,7 +145,7 @@ Panel normal kullanıcıyla da çalışır; sol alttaki **“Yönetici olarak ye
 
 ## Yerel veri dosyaları (depoya girmez)
 
-`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json`, `thermal.jsonl`, `thermal_state.json`, `reshist.jsonl`, `settings.json` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
+`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json`, `thermal.jsonl`, `thermal_state.json`, `reshist.jsonl`, `settings.json`, `persist_snapshot.json` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
 Hepsi yalnızca bu bilgisayarda durur. İndirdiğiniz IP veritabanları için `geodata/README.md`'ye bakın.
 
 ## Geliştirme ve testler

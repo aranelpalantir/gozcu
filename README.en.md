@@ -30,6 +30,11 @@ Country/ASN lookups use an offline database, so lookups never leave your machine
 - **Heat & power:** every 20 s, the CPU's actual performance, frequency, the firmware **performance limit** (a *static* low limit — power profile/BIOS — is told apart from *real throttling* below its usual value and from slowdowns under load; only the latter alert), ACPI temperature (when the machine reports it) and battery state, read from
   Windows performance counters (no admin needed). Samples are fsync'ed to `thermal.jsonl` (7 days) so the state right before a **sudden shutdown** survives it; unexpected shutdowns
   (Kernel-Power 41, last 14 days) are listed with the last sample taken before each one, and raise a high-priority alert on the next start. Many laptops do not report a real CPU temperature; the card says so.
+- **Persistence watch:** a new startup item, non-Microsoft scheduled task or service (or a changed command) raises an alert on its own, including changes made
+  while Gözcü was not running. Version-only changes, one-shot `RunOnce` entries and per-user service suffixes stay quiet.
+- **Domain blocking (hosts):** the firewall cannot block by name, so a domain is written to the hosts file tagged `# Gozcu` and removed with one click. Other hosts
+  entries are listed; redirects to internet addresses and lines cutting off security/update sites are flagged and can be disabled without deleting them.
+  Entries added by anything else raise an alert. Not a general hosts editor; has no effect in browsers using secure DNS (DoH).
 - **Resource history:** the overview CPU / memory / network charts can show the last **1 hour / 24 hours / 7 days** besides the live view; per-minute averages
   (plus the per-minute CPU peak) are kept for 7 days in `reshist.jsonl` and survive restarts.
 - **Settings:** CPU / memory / disk / temperature alert thresholds are adjustable from the dashboard (`settings.json`). The installed version is shown in the
@@ -56,7 +61,7 @@ Download `Gozcu.exe` from [Releases](https://github.com/aranelpalantir/gozcu/rel
 
 ## Privacy & local files
 
-Local data files (`telegram.json` — Telegram token encrypted with Windows DPAPI, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `thermal.jsonl`, `reshist.jsonl`, `settings.json`, `backups/`) stay on your machine
+Local data files (`telegram.json` — Telegram token encrypted with Windows DPAPI, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `thermal.jsonl`, `reshist.jsonl`, `settings.json`, `persist_snapshot.json`, `backups/`) stay on your machine
 and are excluded from the repository by `.gitignore`. Firewall rule names keep the legacy `SysDash` prefix so that existing rules are not orphaned after the rename.
 
 ## License

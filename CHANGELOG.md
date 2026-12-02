@@ -2,6 +2,21 @@
 
 Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürüm sayfasındaki notlar bu dosyadaki ilgili bölümden alınır.
 
+## Sonraki sürüm
+
+### Yeni
+
+- **Kalıcılık izleme:** yeni bir başlangıç öğesi, zamanlanmış görev ya da servis eklendiğinde veya komutu değiştiğinde kendiliğinden uyarı verir;
+  Gözcü kapalıyken yapılan değişiklikler bir sonraki açılışta bildirilir. Güncellemeler (yalnızca sürüm numarası değişenler) ve tek seferlik kurulum kayıtları uyarı üretmez.
+- **Alan adı engelleme:** Güvenlik Duvarı sekmesinden ya da DNS sorguları tablosundaki *Engelle* düğmesiyle bir alan adı hosts dosyası üzerinden engellenir
+  ve tek tıkla kaldırılır. Her değişiklikten önce dosyanın yedeği alınır.
+- **hosts dosyası denetimi:** dosyadaki kayıtlar listelenir; başka adrese yönlendiren ya da güvenlik sitelerini kesen satırlar işaretlenir ve silinmeden
+  devre dışı bırakılabilir. Dosyaya Gözcü dışında kayıt eklenirse uyarı verilir.
+
+### Düzeltmeler
+
+- Güvenlik Kontrolü, hosts dosyasındaki her bilinmeyen kaydı şüpheli sayıyordu; artık yerel ağ, Tailscale ve engelleme satırları ayırt ediliyor.
+
 ## v0.5.0
 
 ### Yeni

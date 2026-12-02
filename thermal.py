@@ -159,6 +159,7 @@ class ThermalWatch(threading.Thread):
         self.state_path = os.path.join(app_dir, "thermal_state.json")
         self.cpu_fn, self.top_fn, self.battery_fn = cpu_fn, top_fn, battery_fn
         self.alert_cool, self.run_ps = alert_cool, run_ps
+        self.temp_warn, self.temp_high = TEMP_WARN, TEMP_HIGH     # ayarlardan değiştirilebilir
         self.lock = threading.Lock()
         self.hist = deque(maxlen=UI_HOURS * 3600 // SAMPLE_SECS)
         self.cur = None
@@ -274,13 +275,13 @@ class ThermalWatch(threading.Thread):
         tc = r.get("tc")
         top = f' En çok CPU kullanan: {r["top"]}.' if r.get("top") else ""
         if tc is not None:
-            if sustained("temp_high", tc >= TEMP_HIGH, 60):
+            if sustained("temp_high", tc >= self.temp_high, 60):
                 self.alert_cool(("thermal", "temp_high"), 900, "high",
-                                f"İşlemci bölgesi {tc:.0f}°C: 1 dakikadır {TEMP_HIGH:.0f}°C üzerinde. Bilgisayar kendini "
+                                f"İşlemci bölgesi {tc:.0f}°C: 1 dakikadır {self.temp_high:.0f}°C üzerinde. Bilgisayar kendini "
                                 f"korumak için kapanabilir.{top}", name=r.get("top") or "")
-            elif sustained("temp_warn", tc >= TEMP_WARN, 120):
+            elif sustained("temp_warn", tc >= self.temp_warn, 120):
                 self.alert_cool(("thermal", "temp_warn"), 1800, "warn",
-                                f"Sıcaklık yüksek: {tc:.0f}°C (2 dakikadır {TEMP_WARN:.0f}°C üzerinde).{top}",
+                                f"Sıcaklık yüksek: {tc:.0f}°C (2 dakikadır {self.temp_warn:.0f}°C üzerinde).{top}",
                                 name=r.get("top") or "")
         # Sabit (yükten bağımsız) düşük sınır güç profili/BIOS ayarıdır: uyarı yok, kartta açıklanır.
         # Uyarı yalnızca sınır olağan değerinin altına inerse ya da yük altında performans düşerse.
@@ -405,7 +406,7 @@ class ThermalWatch(threading.Thread):
                       "load_range": (max(cpus) - min(cpus)) if cpus else 0, "max_pf": max(pfs) if pfs else None},
             "hours": round(len(hist) * SAMPLE_SECS / 3600, 1),
             "crashes": self.crashes[:10], "crash_err": self.crash_err,
-            "thresholds": {"temp_warn": TEMP_WARN, "temp_high": TEMP_HIGH, "limit_warn": LIMIT_WARN,
+            "thresholds": {"temp_warn": self.temp_warn, "temp_high": self.temp_high, "limit_warn": LIMIT_WARN,
                            "dyn_drop": DYN_DROP, "slow_cpu": SLOW_CPU, "slow_pf": SLOW_PF},
         }
 

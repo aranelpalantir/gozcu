@@ -1,7 +1,11 @@
 # IP veritabanları (ülke / kuruluş)
 
-Gözcü, ülke ve kuruluş (ASN) bilgisini bu klasördeki çevrimdışı dosyalardan okur. Dosyalar depoya dahil değildir;
-isterseniz [DB-IP](https://db-ip.com/db/lite.php) sitesinden ücretsiz indirip bu klasöre koyun:
+Gözcü, ülke ve kuruluş (ASN) bilgisini bu klasördeki çevrimdışı dosyalardan okur. Dosyalar depoya dahil değildir.
+
+**En kolay yol:** panelde **Ağ** sekmesindeki *IP veritabanı* kartında **⬇ İndir / Güncelle** düğmesine basın. En yeni ayın dosyaları
+indirilir (o ay henüz yayımlanmadıysa bir önceki ay), yeniden başlatmadan yüklenir ve en yeni iki ay dışındaki eski dosyalar silinir.
+
+Elle yapmak isterseniz [DB-IP](https://db-ip.com/db/lite.php) sitesinden ücretsiz indirip bu klasöre koyun:
 
 - `dbip-country-lite-YYYY-MM.csv.gz` — IP to Country Lite
 - `dbip-asn-lite-YYYY-MM.csv.gz` — IP to ASN Lite

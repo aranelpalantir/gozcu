@@ -50,6 +50,14 @@ def self_command(extra=""):
     if FROZEN:
         return sys.executable, extra.strip(), APP_DIR
     return sys.executable, f'"{os.path.abspath(__file__)}" {extra}'.strip(), APP_DIR
+
+
+VERSION = "0.5.0"          # version_info.txt ile aynı tutulur (tests/test_core.py denetler)
+REPO = "aranelpalantir/gozcu"
+
+from settings import Settings   # noqa: E402
+SETTINGS = Settings(os.path.join(APP_DIR, "settings.json"))
+
 PORT = int(os.environ.get("SYSDASH_PORT", "8799"))
 INTERVAL = 2.0
 TOKEN = secrets.token_hex(16)
@@ -137,7 +145,8 @@ SUSPICIOUS_DIRS = ["\\appdata\\local\\temp\\", "\\windows\\temp\\", "\\users\\pu
 # --------------------------------------------------------------------------
 import re
 CMD_RULES = [
-    ("high", r"(powershell|pwsh)(\.exe)?\"?\s.*\s-(e|ec|enc|encodedcommand)\s+[A-Za-z0-9+/=]{20,}",
+    # -EncodedCommand'ın her kısaltması (-e, -ec, -en, -enc, -enco…) ve "/" öneki geçerlidir; komut ilk argüman da olabilir
+    ("high", r"(powershell|pwsh)(\.exe)?\"?\s+(.*\s)?[-/](e|ec|en|enc[odecman]{0,11})\s+[A-Za-z0-9+/=]{20,}",
      "PowerShell kodlanmış (base64) komut çalıştırıyor"),
     ("high", r"(downloadstring|downloadfile|invoke-webrequest|iwr\s|invoke-restmethod|net\.webclient).*(\biex\b|invoke-expression)"
              r"|(\biex\b|invoke-expression).*(downloadstring|net\.webclient|\biwr\s)",
@@ -403,6 +412,9 @@ class Cached:
 # --------------------------------------------------------------------------
 RDNS = {}
 _rdns_q = queue.Queue()
+_rdns_fail = {}           # ip -> sonuçsuz kalan son aramanın zamanı
+RDNS_MAX = 20000          # günlerce çalışınca önbellek sınırsız büyümesin
+RDNS_RETRY = 1800         # sonuçsuz arama bu kadar saniye sonra yeniden denenir (geçici DNS hatası kalıcı olmasın)
 
 
 def _rdns_worker():
@@ -412,12 +424,23 @@ def _rdns_worker():
             host = socket.gethostbyaddr(ip)[0]
         except Exception:
             host = ""
+        if host:
+            _rdns_fail.pop(ip, None)
+        else:
+            _rdns_fail[ip] = time.time()
         RDNS[ip] = host
 
 
 def rdns(ip):
     if ip in RDNS:
-        return RDNS[ip]
+        host = RDNS[ip]
+        if host == "" and time.time() - _rdns_fail.get(ip, 0) > RDNS_RETRY:
+            _rdns_fail[ip] = time.time()
+            _rdns_q.put(ip)
+        return host
+    if len(RDNS) >= RDNS_MAX:
+        RDNS.clear()
+        _rdns_fail.clear()
     RDNS[ip] = None
     _rdns_q.put(ip)
     return None
@@ -588,6 +611,7 @@ SCRIPT_HOSTS = {"python.exe", "pythonw.exe", "powershell.exe", "pwsh.exe", "node
 
 class Monitor(threading.Thread):
     HIST = 180
+    ALERT_KEYS_MAX = 5000
 
     def __init__(self):
         super().__init__(daemon=True)
@@ -598,7 +622,8 @@ class Monitor(threading.Thread):
         self.events = deque(maxlen=4000)
         self.alerts = deque(maxlen=500)
         self.event_id = 0
-        self.alert_keys = set()
+        self.ev_lock = threading.Lock()   # olaylar birden çok iş parçacığından eklenir (izleyici, HTTP, ETW, ısı...)
+        self.alert_keys = {}              # anahtar -> ilk görülme zamanı (ekleme sırasıyla)
         self.prev_net = None
         self.prev_nics = None
         self.prev_disk = None
@@ -658,11 +683,12 @@ class Monitor(threading.Thread):
 
     # ---- olaylar
     def add_event(self, kind, level, msg, **data):
-        self.event_id += 1
-        ev = {"id": self.event_id, "t": time.time(), "kind": kind, "level": level, "msg": msg}
-        ev.update(data)
-        self.events.append(ev)
-        self.stats[kind] += 1
+        with self.ev_lock:
+            self.event_id += 1
+            ev = {"id": self.event_id, "t": time.time(), "kind": kind, "level": level, "msg": msg}
+            ev.update(data)
+            self.events.append(ev)
+            self.stats[kind] += 1
         if kind == "alert":
             persist_alert(ev)
             if NOTIFY is not None:
@@ -680,9 +706,13 @@ class Monitor(threading.Thread):
         cat = self._cat(key)
         if cat and is_suppressed(cat, data.get("name"), data.get("parent", "")):
             return
-        if key in self.alert_keys:
-            return
-        self.alert_keys.add(key)
+        with self.ev_lock:
+            if key in self.alert_keys:
+                return
+            if len(self.alert_keys) >= self.ALERT_KEYS_MAX:   # en eski beşte biri at (sınırsız büyümesin)
+                for k in list(self.alert_keys)[:self.ALERT_KEYS_MAX // 5]:
+                    del self.alert_keys[k]
+            self.alert_keys[key] = time.time()
         ev = self.add_event("alert", level, msg, cat=cat, **data)
         self.alerts.append(ev)
 
@@ -692,22 +722,28 @@ class Monitor(threading.Thread):
         if cat and is_suppressed(cat, data.get("name"), data.get("parent", "")):
             return
         now = time.time()
-        if now - self.alert_cool.get(key, 0) < cooldown:
-            return
-        self.alert_cool[key] = now
+        with self.ev_lock:
+            if now - self.alert_cool.get(key, 0) < cooldown:
+                return
+            if len(self.alert_cool) >= self.ALERT_KEYS_MAX:   # bir günden eski bekleme kayıtlarını at
+                self.alert_cool = {k: t for k, t in self.alert_cool.items() if now - t < 86400}
+            self.alert_cool[key] = now
         ev = self.add_event("alert", level, msg, cat=cat, **data)
         self.alerts.append(ev)
 
     def watch_resources(self, now, cpu, vm, procs):
         """Kalıcı yüksek CPU/bellek, dolan disk ve olası bellek sızıntısı uyarıları."""
-        for name, val, thr, label in (("cpu", cpu, 90, "CPU"), ("mem", vm.percent, 92, "Bellek")):
+        secs = SETTINGS.get("cpu_secs")
+        for name, val, thr, label in (("cpu", cpu, SETTINGS.get("cpu_pct"), "CPU"),
+                                      ("mem", vm.percent, SETTINGS.get("mem_pct"), "Bellek")):
             if val >= thr:
                 self.high_since.setdefault(name, now)
-                if now - self.high_since[name] >= 30 and procs:
+                if now - self.high_since[name] >= secs and procs:
                     top = max(procs.values(), key=lambda p: p["cpu"] if name == "cpu" else p["mem"])
                     extra = f'{top["cpu"]:.0f}% CPU' if name == "cpu" else fmt_bytes(top["mem"])
                     self.add_alert_cool(("hi", name), 900, "warn",
-                                        f'{label} 30 saniyedir %{val:.0f} üzerinde. En çok kullanan: {top["name"]} ({extra})',
+                                        f'{label} {secs} saniyedir %{thr} üzerinde (şu an %{val:.0f}). '
+                                        f'En çok kullanan: {top["name"]} ({extra})',
                                         pid=top["pid"], name=top["name"])
             else:
                 self.high_since.pop(name, None)
@@ -722,7 +758,7 @@ class Monitor(threading.Thread):
                         u = psutil.disk_usage(p.mountpoint)
                     except OSError:
                         continue
-                    if u.percent >= 95:
+                    if u.percent >= SETTINGS.get("disk_pct"):
                         self.add_alert_cool(("disk", p.mountpoint), 6 * 3600, "warn",
                                             f"Disk neredeyse dolu: {p.mountpoint} %{u.percent:.0f} dolu ({fmt_bytes(u.free)} boş)")
             except Exception:
@@ -1034,6 +1070,8 @@ class Monitor(threading.Thread):
                              "cpu": cpu, "vm": vm._asdict(), "down": down, "up": up,
                              "dread": dr, "dwrite": dw, "t": now,
                              "net_total": {"recv": net.bytes_recv, "sent": net.bytes_sent}}
+        if self.ready:      # ilk turun CPU/hız değerleri anlamsızdır (önceki ölçüm yok)
+            RESHIST.add(now, cpu, vm.percent, down, up, dr, dw)
 
     # ---- Windows Guvenlik Duvarı log dosyasi
     def tail_fwlog(self):
@@ -1209,6 +1247,189 @@ try:
 except Exception:  # noqa
     traceback.print_exc()
     THERMAL = None
+
+
+# ---- Ayarlar (uyarı eşikleri)
+def apply_settings():
+    """Kaydedilen eşikleri çalışan izleyicilere uygular (CPU/bellek/disk eşikleri her turda SETTINGS'ten okunur)."""
+    if THERMAL is not None:
+        THERMAL.temp_warn = float(SETTINGS.get("temp_warn"))
+        THERMAL.temp_high = float(SETTINGS.get("temp_high"))
+
+
+apply_settings()
+
+
+def api_settings(q):
+    return SETTINGS.describe()
+
+
+def post_settings(b):
+    ok, err = SETTINGS.update(b if isinstance(b, dict) else {})
+    if not ok:
+        return {"ok": False, "error": err}
+    apply_settings()
+    MON.high_since.clear()      # yeni eşikle süre sayımı baştan başlasın
+    MON.add_event("action", "info", "Uyarı ayarları güncellendi")
+    return {"ok": True, **SETTINGS.describe()}
+
+
+# ---- Uzun süreli kaynak geçmişi (dakikalık ortalamalar, 7 gün)
+from reshist import ResHistory   # noqa: E402
+RESHIST = ResHistory(os.path.join(APP_DIR, "reshist.jsonl"))
+
+
+def api_reshist(q):
+    try:
+        hours = float((q.get("hours") or ["24"])[0])
+    except ValueError:
+        hours = 24.0
+    return RESHIST.query(max(0.25, min(168.0, hours)))
+
+
+# ---- Sürüm ve güncelleme denetimi (otomatik denetim varsayılan olarak kapalı)
+import updater   # noqa: E402
+UPDATE = {"latest": "", "url": "", "checked": 0, "err": ""}
+_update_lock = threading.Lock()
+
+
+def check_update():
+    with _update_lock:
+        try:
+            latest = updater.fetch_latest(REPO)
+            UPDATE.update(latest=(latest or {}).get("tag", ""), url=(latest or {}).get("url", ""), err="")
+        except RuntimeError as e:
+            UPDATE["err"] = str(e)
+        UPDATE["checked"] = time.time()
+    return api_version({})
+
+
+def api_version(q):
+    newer = updater.is_newer(UPDATE["latest"], VERSION)
+    return {"version": VERSION, "latest": UPDATE["latest"], "newer": newer,
+            "url": UPDATE["url"] if newer else "", "checked": UPDATE["checked"], "err": UPDATE["err"],
+            "auto": FROZEN and SETTINGS.get("update_check"), "frozen": FROZEN, "install": dict(UPD_INST)}
+
+
+UPD_INST = {"state": "idle", "msg": ""}      # idle | run | restart | err
+
+
+def _restart_env():
+    """Yeni exe'yi başlatırken PyInstaller'ın bu sürece özgü ortamını devretme (eski geçici klasörü kullanmasın)."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI_", "_MEIPASS"))}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    try:
+        ctypes.windll.kernel32.SetDllDirectoryW(None)    # DLL arama yolu da eski geçici klasörü göstermesin
+    except Exception:
+        pass
+    return env
+
+
+def _update_install():
+    exe = sys.executable
+    new = exe + ".new"
+    try:
+        UPD_INST["msg"] = "Sürüm bilgisi alınıyor…"
+        latest = updater.fetch_latest(REPO)
+        if not latest or not updater.is_newer(latest["tag"], VERSION):
+            raise RuntimeError("Kurulu sürümden daha yeni bir sürüm yok")
+        updater.download_exe(latest, new, progress=lambda m: UPD_INST.update(msg=m))
+        UPD_INST["msg"] = "Kuruluyor…"
+        updater.swap_exe(exe, new)
+    except PermissionError:
+        UPD_INST.update(state="err", msg="Gozcu.exe'nin bulunduğu klasöre yazılamıyor. Gözcü'yü yönetici olarak "
+                                         "çalıştırıp yeniden deneyin.")
+        return
+    except Exception as e:
+        if not isinstance(e, RuntimeError):
+            traceback.print_exc()
+        UPD_INST.update(state="err", msg=str(e) or "Güncelleme kurulamadı")
+        return
+    # Dosya değişti: verileri kaydet, yeni sürümü aynı portta başlat, bu süreci kapat.
+    UPD_INST.update(state="restart", msg=f"{latest['tag']} kuruldu, Gözcü yeniden başlatılıyor…")
+    persist_alert({"t": time.time(), "level": "info", "cat": "update", "name": "Gozcu.exe",
+                   "msg": f"Gözcü güncellendi: {VERSION} → {latest['tag']}"})
+    for fn in (lambda: NETWATCH and NETWATCH.save(), lambda: NETTRACE and NETTRACE.stop(), lambda: RESHIST.flush()):
+        try:
+            fn()
+        except Exception:
+            pass
+    try:
+        subprocess.Popen([exe, "--no-browser", "--wait-port", "--port", str(PORT)], cwd=APP_DIR, env=_restart_env(),
+                         close_fds=True, creationflags=CREATE_NO_WINDOW | 0x00000200)   # CREATE_NEW_PROCESS_GROUP
+    except Exception as e:
+        UPD_INST.update(state="err", msg=f"Yeni sürüm kuruldu ama başlatılamadı ({e}). Gözcü'yü kapatıp yeniden açın.")
+        return
+    time.sleep(1.5)        # panel "yeniden başlatılıyor" durumunu görebilsin
+    os._exit(0)
+
+
+def post_update_install(b):
+    if not FROZEN:
+        return {"ok": False, "error": "Güncelleme yalnızca Gozcu.exe sürümünde kurulabilir"}
+    if UPD_INST["state"] in ("run", "restart"):
+        return {"ok": False, "error": "Güncelleme zaten sürüyor"}
+    UPD_INST.update(state="run", msg="Başlatılıyor…")
+    threading.Thread(target=_update_install, daemon=True).start()
+    return {"ok": True}
+
+
+def post_update_check(b):
+    if not FROZEN:      # kaynak koddan çalışan kopya git ile güncellenir; denetim yalnızca Gozcu.exe içindir
+        return {"ok": False, "error": "Güncelleme denetimi yalnızca Gozcu.exe sürümünde çalışır"}
+    return {"ok": True, **check_update()}
+
+
+def _update_loop():
+    time.sleep(60)
+    told = ""
+    while True:
+        try:
+            if FROZEN and SETTINGS.get("update_check") and time.time() - UPDATE["checked"] > 24 * 3600:
+                v = check_update()
+                if v["newer"] and v["latest"] != told:
+                    told = v["latest"]
+                    MON.add_event("action", "info", f"Gözcü'nün yeni sürümü yayımlandı: {v['latest']} (kurulu: {VERSION})")
+        except Exception:
+            traceback.print_exc()
+        time.sleep(600)
+
+
+# ---- IP veritabanını (DB-IP Lite) panelden indirme: yalnızca kullanıcı isteyince internete çıkar
+GEO_DL = {"state": "idle", "msg": "", "t": 0}
+
+
+def api_geo(q):
+    return {"available": GEO is not None, "ready": bool(GEO and GEO.ready), "status": GEO.status if GEO else "yok",
+            "source": GEO.source if GEO else "", "dl": dict(GEO_DL)}
+
+
+def _geo_download():
+    import geoip
+    try:
+        res = geoip.download_latest(GEO.folder, progress=lambda m: GEO_DL.update(msg=m))
+        if res["new"] or not GEO.ready:
+            GEO_DL["msg"] = "Veritabanı yükleniyor…"
+            if not GEO.reload():
+                raise RuntimeError(f"veritabanı yüklenemedi ({GEO.status})")
+        msg = (f"IP veritabanı güncellendi: {', '.join(res['files'])}" if res["new"]
+               else "IP veritabanı zaten güncel")
+        GEO_DL.update(state="ok", msg=msg, t=time.time())
+        MON.add_event("action", "info", msg)
+    except Exception as e:
+        if not isinstance(e, RuntimeError):
+            traceback.print_exc()
+        GEO_DL.update(state="err", msg=f"İndirilemedi: {e}", t=time.time())
+
+
+def post_geo_download(b):
+    if GEO is None:
+        return {"ok": False, "error": "IP veritabanı modülü yüklenemedi"}
+    if GEO_DL["state"] == "run":
+        return {"ok": False, "error": "İndirme zaten sürüyor"}
+    GEO_DL.update(state="run", msg="Başlatılıyor…", t=time.time())
+    threading.Thread(target=_geo_download, daemon=True).start()
+    return {"ok": True}
 
 
 def geo_fields(row, ip):
@@ -2461,7 +2682,7 @@ def post_autostart(b):
 
 
 def post_quit(b):
-    for fn in (lambda: NETWATCH and NETWATCH.save(), lambda: NETTRACE and NETTRACE.stop()):
+    for fn in (lambda: NETWATCH and NETWATCH.save(), lambda: NETTRACE and NETTRACE.stop(), lambda: RESHIST.flush()):
         try:
             fn()
         except Exception:
@@ -3752,6 +3973,7 @@ GET_ROUTES = {
     "/api/network": api_network, "/api/security": api_security, "/api/scan": api_scan_status,
     "/api/drives": api_drives, "/api/token": lambda q: {"token": TOKEN}, "/api/ping": lambda q: {"app": "gozcu"}, "/api/suppress": api_suppress, "/api/trustports": api_trustports, "/api/alerts": api_alerts, "/api/alerthistory": api_alerthistory, "/api/autostart": api_autostart, "/api/baseline": api_baseline,
     "/api/cleanup": api_cleanup,
+    "/api/settings": api_settings, "/api/reshist": api_reshist, "/api/version": api_version, "/api/geo": api_geo,
     "/api/thermal": lambda q: THERMAL.summary(points=int((q.get("points") or ["720"])[0])) if THERMAL is not None else {"status": "yok"},
 }
 POST_ROUTES = {
@@ -3760,6 +3982,7 @@ POST_ROUTES = {
     "/api/scan/cancel": post_scan_cancel, "/api/elevate": post_elevate, "/api/alerts/clear": post_clear_alerts,
     "/api/suspend": post_suspend, "/api/priority": post_priority, "/api/baseline/save": post_baseline_save,
     "/api/cleanup": post_cleanup,
+    "/api/settings": post_settings, "/api/update/check": post_update_check, "/api/update/install": post_update_install, "/api/geo/download": post_geo_download,
 }
 
 
@@ -3894,6 +4117,9 @@ def main():
         threading.Thread(target=_rdns_worker, daemon=True).start()
     threading.Thread(target=_sig_worker, daemon=True).start()
     threading.Thread(target=_netcut_loop, daemon=True).start()
+    threading.Thread(target=_update_loop, daemon=True).start()
+    if FROZEN:
+        updater.cleanup_leftovers(sys.executable)     # önceki güncellemeden kalan Gozcu.exe.old
     if GEO is not None:
         GEO.start()
     _sup_load()

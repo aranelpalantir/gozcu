@@ -6,10 +6,11 @@
 
 Gözcü ("watchman" in Turkish; formerly *SysDash*) is a local Windows dashboard that shows what is happening on your machine at a glance:
 processes, network connections, per-process traffic, DNS queries and the Windows Firewall. It runs a small web server on `127.0.0.1` only and,
-by default, sends nothing off your computer. The one exception is **Telegram notifications**, which you opt into and which go only to your own bot.
+by default, sends nothing off your computer. It goes online only for three things you opt into or trigger yourself: **Telegram notifications** (to your own bot),
+the **update check** (reads GitHub's public release list; off by default) and the **download IP database** button (db-ip.com).
 Country/ASN lookups use an offline database, so lookups never leave your machine.
 
-> **Status: beta (v0.1.x).** Some admin-only features (country blocking, start-at-boot, firewall restore) have had limited testing.
+> **Status: beta (v0.5.x).** Some admin-only features (country blocking, start-at-boot, firewall restore) have had limited testing.
 > The user interface is in **Turkish**. See [SECURITY.md](SECURITY.md) to report bugs or vulnerabilities.
 
 > **Warning:** the dashboard can add/remove firewall rules, cut your internet access and terminate processes. Use it only on your own machine and
@@ -29,14 +30,21 @@ Country/ASN lookups use an offline database, so lookups never leave your machine
 - **Heat & power:** every 20 s, the CPU's actual performance, frequency, the firmware **performance limit** (a *static* low limit — power profile/BIOS — is told apart from *real throttling* below its usual value and from slowdowns under load; only the latter alert), ACPI temperature (when the machine reports it) and battery state, read from
   Windows performance counters (no admin needed). Samples are fsync'ed to `thermal.jsonl` (7 days) so the state right before a **sudden shutdown** survives it; unexpected shutdowns
   (Kernel-Power 41, last 14 days) are listed with the last sample taken before each one, and raise a high-priority alert on the next start. Many laptops do not report a real CPU temperature; the card says so.
-- **Other:** startup items and services, disk usage and large-file finder, security checklist, light/dark theme, command palette (`Ctrl+K`).
+- **Resource history:** the overview CPU / memory / network charts can show the last **1 hour / 24 hours / 7 days** besides the live view; per-minute averages
+  (plus the per-minute CPU peak) are kept for 7 days in `reshist.jsonl` and survive restarts.
+- **Settings:** CPU / memory / disk / temperature alert thresholds are adjustable from the dashboard (`settings.json`). The installed version is shown in the
+  sidebar; in the prebuilt `Gozcu.exe` (not when run from source) there is a manual *check for updates* link, and an optional daily check (off by default). Nothing is downloaded on its own: when a newer release exists you get a link to the release page and a *download and install* action which,
+  after you confirm, downloads the new `Gozcu.exe` from the GitHub release, checks it against the release's SHA-256, swaps it in for the running file and restarts
+  on the same port (the old file stays as `Gozcu.exe.old` until the next start). The exe is unsigned, so the hash only proves the download is intact.
+- **Other:** one-click download/refresh of the DB-IP Lite country/ASN database, startup items and services, disk usage and large-file finder, security checklist, light/dark theme, command palette (`Ctrl+K`).
 
 ## Requirements & running
 
 - Windows 10/11, 64-bit Python 3.10+, and `psutil` (`start.bat` installs it if missing).
 - `start.bat` runs it as a normal user; `start-admin.bat` runs it elevated (**recommended** — ETW, firewall and start-at-boot need administrator rights).
 - Open `http://127.0.0.1:8799` (the next free port is used if 8799 is busy; override with the `SYSDASH_PORT` environment variable).
-- Optional: put the free [DB-IP Lite](https://db-ip.com/db/lite.php) country/ASN files in `geodata/` (see [geodata/README.md](geodata/README.md)); without them everything works except the country/organization columns.
+- Optional: download the free [DB-IP Lite](https://db-ip.com/db/lite.php) country/ASN files with the button on the *Ağ* (Network) page, or put them in `geodata/` yourself (see [geodata/README.md](geodata/README.md)); without them everything works except the country/organization columns.
+- Tests: `python -m pip install -r requirements.txt -r requirements-dev.txt`, then `python -m pytest -q tests` (also run on every push by GitHub Actions).
 
 ## Prebuilt .exe (no Python needed)
 
@@ -48,7 +56,7 @@ Download `Gozcu.exe` from [Releases](https://github.com/aranelpalantir/gozcu/rel
 
 ## Privacy & local files
 
-Local data files (`telegram.json` — Telegram token encrypted with Windows DPAPI, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `thermal.jsonl`, `backups/`) stay on your machine
+Local data files (`telegram.json` — Telegram token encrypted with Windows DPAPI, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `thermal.jsonl`, `reshist.jsonl`, `settings.json`, `backups/`) stay on your machine
 and are excluded from the repository by `.gitignore`. Firewall rule names keep the legacy `SysDash` prefix so that existing rules are not orphaned after the rename.
 
 ## License

@@ -48,6 +48,90 @@ class _Table:
         return None
 
 
+DL_BASE = "https://download.db-ip.com/free/"
+DL_KINDS = ("country", "asn")
+DL_MAX_BYTES = 200 * 1024 * 1024      # beklenenden çok büyük yanıtı kes (dosyalar ~5-15 MB)
+
+
+def month_candidates(today=None, n=3):
+    """Bu ay ve önceki aylar: ["2026-12", "2026-11", "2026-10"]. Ayın ilk günlerinde yeni dosya henüz yoktur."""
+    import datetime
+    d = today or datetime.date.today()
+    y, m = d.year, d.month
+    out = []
+    for _ in range(n):
+        out.append(f"{y:04d}-{m:02d}")
+        m -= 1
+        if m == 0:
+            y, m = y - 1, 12
+    return out
+
+
+def download_latest(folder, progress=None, opener=None, today=None, timeout=60):
+    """DB-IP Lite ülke ve ASN dosyalarının en yenisini `folder` içine indirir.
+
+    -> {"files": [adlar], "new": yeni indirilen sayısı}. Hiçbiri bulunamazsa/indirilemezse RuntimeError.
+    Yalnızca kullanıcı panelden istediğinde çağrılır; download.db-ip.com dışında bir yere bağlanmaz.
+    """
+    import urllib.error
+    import urllib.request
+    opener = opener or urllib.request.urlopen
+    os.makedirs(folder, exist_ok=True)
+    got, new = [], 0
+    for kind in DL_KINDS:
+        found, last_err = None, "dosya bulunamadı"
+        for ym in month_candidates(today):
+            name = f"dbip-{kind}-lite-{ym}.csv.gz"
+            dest = os.path.join(folder, name)
+            if os.path.isfile(dest) and os.path.getsize(dest) > 1024:
+                found = name                      # en yeni dosya zaten var
+                break
+            if progress:
+                progress(f"{name} indiriliyor…")
+            tmp = dest + ".tmp"
+            try:
+                req = urllib.request.Request(DL_BASE + name, headers={"User-Agent": "Gozcu"})
+                size = 0
+                with opener(req, timeout=timeout) as r, open(tmp, "wb") as f:
+                    while True:
+                        chunk = r.read(256 * 1024)
+                        if not chunk:
+                            break
+                        size += len(chunk)
+                        if size > DL_MAX_BYTES:
+                            raise RuntimeError("dosya beklenenden çok büyük")
+                        f.write(chunk)
+                with open(tmp, "rb") as f:
+                    if f.read(2) != b"\x1f\x8b":          # gzip değil (hata sayfası vb.)
+                        raise RuntimeError("indirilen dosya gzip değil")
+                os.replace(tmp, dest)
+                found, new = name, new + 1
+                break
+            except urllib.error.HTTPError as e:
+                last_err = f"HTTP {e.code}"
+                if e.code not in (403, 404):              # bu ay henüz yayımlanmamışsa bir önceki ayı dene
+                    break
+            except (urllib.error.URLError, OSError, RuntimeError) as e:
+                last_err = str(getattr(e, "reason", e))
+                break
+            finally:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+        if not found:
+            raise RuntimeError(f"{kind} veritabanı indirilemedi: {last_err}")
+        got.append(found)
+        # eskileri temizle: en yeni iki ay kalsın
+        old = sorted(glob.glob(os.path.join(folder, f"dbip-{kind}-lite-*.csv.gz")), key=os.path.basename)
+        for p in old[:-2]:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+    return {"files": got, "new": new}
+
+
 def _latest(folders, name_pattern):
     """Birden fazla klasorde arar; dosya adindaki tarihe (YYYY-MM) gore en yenisini dondurur."""
     files = [f for d in folders for f in glob.glob(os.path.join(d, name_pattern))]
@@ -73,6 +157,16 @@ class GeoIP:
 
     def start(self):
         threading.Thread(target=self._load, daemon=True).start()
+
+    def reload(self):
+        """Dosyaları yeniden okur (yeni veritabanı indirildikten sonra). Yükleme sürerken eski veri kullanılır."""
+        new = GeoIP(self.folders)
+        new._load()
+        if new.ready:
+            self.__dict__.update(new.__dict__)
+        else:
+            self.status = new.status
+        return new.ready
 
     def _load(self):
         try:

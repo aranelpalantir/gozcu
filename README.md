@@ -7,10 +7,11 @@
 **Türkçe** · [English](README.en.md)
 
 Bilgisayarda o an ne olup bittiğini (işlemler, ağ trafiği, DNS, güvenlik duvarı) tek ekranda gösteren yerel bir Windows paneli.
-Sunucu yalnızca `127.0.0.1` üzerinde çalışır ve varsayılan olarak hiçbir veri dışarı gönderilmez. Tek istisna, sizin açtığınız
-**Telegram bildirimleri**dir (yalnızca kendi botunuza gider). Çevrimdışı IP veritabanı kullanır; sorgular internete çıkmaz.
+Sunucu yalnızca `127.0.0.1` üzerinde çalışır ve varsayılan olarak hiçbir veri dışarı gönderilmez. İnternete yalnızca sizin açtığınız
+ya da başlattığınız üç şey çıkar: **Telegram bildirimleri** (yalnızca kendi botunuza gider), **güncelleme denetimi** (GitHub'ın herkese açık
+sürüm listesi okunur; varsayılan kapalı) ve **IP veritabanını indir** düğmesi (db-ip.com). Çevrimdışı IP veritabanı kullanır; sorgular internete çıkmaz.
 
-> **Durum: beta (v0.1.x).** Yönetici gerektiren bazı özellikler (ülke engelleme, açılışta başlatma, yedekten geri yükleme) sınırlı test edildi.
+> **Durum: beta (v0.5.x).** Yönetici gerektiren bazı özellikler (ülke engelleme, açılışta başlatma, yedekten geri yükleme) sınırlı test edildi.
 > Hata ya da güvenlik açığı bildirmek için bkz. [SECURITY.md](SECURITY.md).
 
 > **Uyarı:** Panel güvenlik duvarı kuralları ekler/siler, interneti kesebilir ve işlem sonlandırabilir. Yalnızca kendi bilgisayarınızda,
@@ -58,6 +59,15 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
 - **Disk haritası** (treemap): tarama sonucunu alan olarak gösterir; kareye tıklayıp alt klasöre inebilir, “↑ Üst klasör” ile geri çıkabilirsiniz.
 - **Değişiklik tespiti** (Güvenlik Kontrolü): “Şimdiki durumu referans al” → sonradan eklenen/silinen/değişen başlangıç öğeleri, görevler, servisler, dinleyen portlar, ağ cihazları ve gelen izin kuralları listelenir (`baseline.json` olarak yerelde saklanır).
 - **CSV dışa aktarma**: tablo araç çubuklarındaki “⬇ CSV” (filtrelenmiş kayıtlar, Excel uyumlu).
+- **Uzun süreli kaynak geçmişi** (Genel Bakış → *Grafik aralığı*): CPU, bellek ve ağ grafikleri canlı (6 dk) yanında **1 saat / 24 saat / 7 gün** gösterir.
+  Dakikalık ortalamalar `reshist.jsonl` dosyasında 7 gün tutulur; Gözcü yeniden başlasa da geçmiş kalır. CPU için dakikadaki en yüksek değer ayrıca çizilir.
+- **Ayarlar** (sol alttaki ⚙): CPU / bellek / disk / sıcaklık uyarı eşikleri ve eşiğin üzerinde kalma süresi panelden değiştirilir (`settings.json`).
+- **Sürüm ve güncelleme denetimi** (yalnızca `Gozcu.exe`; kaynak koddan çalışan kopyada yalnızca sürüm görünür): sol altta kurulu sürüm görünür; *güncelleme var mı?* bağlantısı GitHub'daki sürümlere bakar. Ayarlar'dan günde bir
+  otomatik denetim açılabilir (varsayılan kapalı). Hiçbir şey kendiliğinden indirilmez ya da kurulmaz. Yeni sürüm varsa sürüm sayfasının bağlantısı ve
+  **indir ve kur** çıkar: onaylarsanız yeni `Gozcu.exe` GitHub sürümünden indirilir, sürümdeki SHA-256 özetiyle karşılaştırılır, çalışan dosyanın yerine konur
+  ve Gözcü aynı portta, aynı yetkiyle yeniden başlar (eski dosya bir sonraki açılışa kadar `Gozcu.exe.old` olarak kalır). Exe'nin bulunduğu klasöre
+  yazılamıyorsa Gözcü'yü yönetici olarak çalıştırın. Exe imzasız olduğundan özet denetimi yalnızca indirmenin bozulmadığını gösterir.
+- **IP veritabanını panelden indir** (Ağ sekmesi): DB-IP Lite ülke/kuruluş dosyalarının en yenisini tek tıkla indirir ve yeniden başlatmadan yükler.
 - **Isı ve güç** (Genel Bakış): 20 sn'de bir işlemcinin gerçek performansı, frekansı, donanım yazılımının koyduğu **performans sınırı**, ACPI sıcaklığı (bilgisayar bildiriyorsa) ve pil durumu.
   Sınırın olağan değeri son ölçümlerden çıkarılır; **sabit** düşük sınır (güç profili/BIOS) ile o değerin altına inen **gerçek kısılma** ve yük altında yavaşlama ayrı gösterilir.
   Ölçümler `thermal.jsonl` dosyasına her seferinde diske zorlanarak yazılır (7 gün), böylece **ani kapanmadan önceki son durum** görülebilir. *Ani kapanmalar* kartı olay günlüğündeki son 14 günün beklenmeyen kapanmalarını, kapanmadan önceki son ölçümle eşleştirerek listeler.
@@ -73,6 +83,8 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
 - **Temizlik önerileri** (Disk sekmesi): geçici dosyalar, tarayıcı/npm/pip önbellekleri, çökme dökümleri, Windows Update indirmeleri. Yalnızca sabit, bilinen klasörler; “Temizle” 1 günden eski dosyaları siler.
 
 ## Otomatik uyarılar
+
+Eşikler varsayılan değerlerdir; CPU / bellek / disk / sıcaklık eşikleri **Ayarlar**'dan değiştirilebilir.
 
 - CPU 30 sn boyunca %90 üzerinde / bellek %92 üzerinde (en çok kullanan işlemle birlikte)
 - Olası bellek sızıntısı (bir işlemin belleği en az ~20 dk boyunca sürekli büyüyor, +300 MB ve %50; sanal makine / bellek sıkıştırma işlemleri hariç)
@@ -126,8 +138,19 @@ Panel normal kullanıcıyla da çalışır; sol alttaki **“Yönetici olarak ye
 
 ## Yerel veri dosyaları (depoya girmez)
 
-`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json`, `thermal.jsonl`, `thermal_state.json` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
+`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json`, `thermal.jsonl`, `thermal_state.json`, `reshist.jsonl`, `settings.json` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
 Hepsi yalnızca bu bilgisayarda durur. İndirdiğiniz IP veritabanları için `geodata/README.md`'ye bakın.
+
+## Geliştirme ve testler
+
+```powershell
+python -m pip install -r requirements.txt -r requirements-dev.txt
+python -m pytest -q tests
+```
+
+Testler ağa ya da sisteme dokunmayan mantığı sınar (adres sınıflama, güvenlik duvarı kapsamı, komut satırı kuralları, uyarı tekilleştirme,
+ayarlar, kaynak geçmişi, güncelleme ve IP veritabanı indirme — sahte ağ yanıtlarıyla). Her gönderimde GitHub Actions'ta çalışır (`.github/workflows/test.yml`).
+`dev.bat`, kurulu Gözcü ile çakışmadan 8899 portunda bir geliştirme kopyası başlatır.
 
 ## Lisans
 

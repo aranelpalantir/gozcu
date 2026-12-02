@@ -11,6 +11,8 @@ timed_blocks.json
 fw_snapshot.json
 thermal.jsonl
 thermal_state.json
+settings.json
+reshist.jsonl
 backups/
 *.tmp
 *.bak

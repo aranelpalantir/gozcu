@@ -239,8 +239,10 @@ kbd{font:11px var(--mono);background:var(--panel2);border:1px solid var(--border
       <div class="priv"><span class="dot" id="privdot"></span><span id="privtxt">…</span></div>
       <button id="elevate" class="sm" style="display:none">Yönetici olarak yeniden başlat</button>
       <button id="autostart" class="sm" title="Windows oturumu açılınca Gözcü'yü arka planda başlat">⏻ Açılışta başlat: …</button>
+      <button id="setbtn" class="sm" title="Uyarı eşikleri ve güncelleme denetimi">⚙ Ayarlar</button>
       <button id="quitbtn" class="sm" title="Gözcü'yü tamamen kapat (arka planda çalışıyorsa buradan kapatılır)">Gözcü'yü kapat</button>
       <div id="uptime"></div>
+      <div id="verline"></div>
     </div>
   </aside>
   <main id="main">
@@ -264,9 +266,13 @@ kbd{font:11px var(--mono);background:var(--panel2);border:1px solid var(--border
         <div class="card"><h3>Akıllı içgörüler <span class="r muted">kural tabanlı analiz</span></h3><div id="insights" class="list"></div></div>
         <div class="card"><h3>Uygulamalar (gruplu) <span class="r muted">aynı programın tüm işlemleri toplamı</span></h3><div id="groups" class="list"></div></div>
       </div>
-      <div class="grid two" style="margin-top:14px">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px">
+        <span class="muted" style="font-size:12px">Grafik aralığı</span><div class="chips" id="ovrange"></div>
+        <span class="muted" id="ovrangecap" style="font-size:12px"></span>
+      </div>
+      <div class="grid two" style="margin-top:8px">
         <div class="card"><h3>İşlemci ve bellek <span class="r muted" id="cpuinfo"></span></h3><canvas class="chart" id="ch-cpu"></canvas>
-          <div class="legend"><span><i style="background:var(--accent)"></i>CPU %</span><span><i style="background:var(--violet)"></i>Bellek %</span></div></div>
+          <div class="legend"><span><i style="background:var(--accent)"></i>CPU %</span><span id="lg-cpumax" hidden><i style="background:#2a6f96"></i>CPU en yüksek</span><span><i style="background:var(--violet)"></i>Bellek %</span></div></div>
         <div class="card"><h3>Ağ trafiği <span class="r muted" id="nettot"></span></h3><canvas class="chart" id="ch-net"></canvas>
           <div class="legend"><span><i style="background:var(--ok)"></i>İndirme</span><span><i style="background:var(--warn)"></i>Yükleme</span></div></div>
       </div>
@@ -444,6 +450,7 @@ kbd{font:11px var(--mono);background:var(--panel2);border:1px solid var(--border
     <section class="page" id="p-net">
       <div class="grid" id="nics" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))"></div>
       <div class="card" style="margin-top:14px"><h3>Bağlantı haritası <span class="r muted">hangi program hangi adrese bağlı · bir öğenin üzerine gelince ilgili bağlantılar vurgulanır</span></h3><div id="flowmap"></div></div>
+      <div class="card" style="margin-top:14px"><h3>IP veritabanı (ülke / kuruluş) <span class="r muted">çevrimdışı · DB-IP Lite, CC BY 4.0</span></h3><div id="geobox" class="muted">…</div></div>
       <div class="grid two" style="margin-top:14px">
         <div class="card"><h3>En çok bağlanılan internet adresleri</h3><div class="tw short" id="topremote"></div></div>
         <div class="card"><h3>Bağlantı sayısına göre işlemler</h3><div class="list" id="byproc"></div></div>
@@ -592,6 +599,58 @@ $("#autostart").onclick = async()=>{
 $("#quitbtn").onclick = async()=>{ if(!await uiConfirm("Gözcü tamamen kapatılsın mı? İzleme, uyarılar ve Telegram bildirimleri durur.",{title:"Gözcü'yü kapat",ok:"Kapat",danger:true})) return;
   await post("/api/quit",{}); $("#clock").innerHTML='<span class="bad">Gözcü kapatıldı</span>'; toast("Gözcü kapatıldı"); };
 loadAutostart();
+/* ---------- ayarlar, sürüm, IP veritabanı ---------- */
+let VER=null;
+function paintVer(){ const el=$("#verline"); if(!el||!VER) return;
+  if(!VER.frozen){ el.innerHTML=`Gözcü v${esc(VER.version)} <span title="Kaynak koddan çalışıyor; güncelleme denetimi yalnızca Gozcu.exe sürümünde vardır">· kaynak kod</span>`; return; }
+  const I=VER.install||{};
+  if(I.state==="run"||I.state==="restart"){ el.innerHTML=`Gözcü v${esc(VER.version)} · <span class="warn">${esc(I.msg||"güncelleniyor…")}</span>`; return; }
+  el.innerHTML = `Gözcü v${esc(VER.version)}` + (VER.newer&&VER.url ? ` · <a href="${esc(VER.url)}" target="_blank" rel="noopener" class="warn" title="Sürüm sayfasını aç (değişiklik notları)">yeni sürüm: ${esc(VER.latest)} ↗</a> · <a href="#" id="verinst" title="Yeni Gozcu.exe'yi indirir, SHA-256 özetini doğrular, eskisinin yerine koyar ve Gözcü'yü yeniden başlatır">indir ve kur</a>`+(I.state==="err"?`<div class="bad" style="margin-top:3px">${esc(I.msg)}</div>`:"")
+    : ` · <a href="#" id="verchk" title="GitHub'da yeni sürüm var mı diye bakar (yalnızca siz tıklayınca internete çıkar)">güncelleme var mı?</a>`);
+  const a=$("#verchk"); if(a) a.onclick=async e=>{ e.preventDefault(); a.textContent="denetleniyor…"; const r=await post("/api/update/check",{}); if(!r.ok){ toast(r.error||"Denetlenemedi",1); paintVer(); return; }
+    VER=r; paintVer(); if(r.err) toast("Güncelleme denetlenemedi: "+r.err,1); else toast(r.newer?`Yeni sürüm var: ${r.latest}`:`Gözcü güncel (v${r.version})`); };
+  const b=$("#verinst"); if(b) b.onclick=async e=>{ e.preventDefault(); const from=VER.version, to=VER.latest;
+    if(!await uiConfirm(`Gözcü ${to} indirilip kurulsun mu? (kurulu: v${from})\n\nGitHub'daki sürümden Gozcu.exe indirilir, sürümdeki SHA-256 özetiyle karşılaştırılır, şimdiki dosyanın yerine konur ve Gözcü aynı yetkiyle yeniden başlatılır. İzleme birkaç saniye durur; ayarlarınız ve geçmişiniz korunur. Eski dosya bir sonraki açılışa kadar Gozcu.exe.old olarak kalır.\n\nNot: exe dijital olarak imzalı değildir; özet denetimi yalnızca indirmenin bozulmadığını gösterir.`,{title:"Güncellemeyi kur",ok:"İndir ve kur",danger:false})) return;
+    const r=await post("/api/update/install",{}); if(!r.ok){ toast(r.error||"Başlatılamadı",1); return; }
+    const t0=Date.now(); let gone=false;
+    const w=async()=>{ let v=null; try{ v=await api("/api/version"); }catch(e){ gone=true; }
+      if(v){ VER=v; paintVer();
+        if(v.version!==from){ toast(`Gözcü v${v.version} kuruldu`); setTimeout(()=>location.reload(),1200); return; }
+        if(v.install.state==="err"){ toast("Güncelleme kurulamadı: "+v.install.msg,1); return; }
+        if(gone && v.install.state==="idle"){ toast("Gözcü yeniden başladı ama sürüm değişmedi",1); return; } }
+      else $("#verline").innerHTML='<span class="warn">Gözcü yeniden başlatılıyor…</span>';
+      if(Date.now()-t0<180000) setTimeout(w,1500); else toast("Güncelleme zaman aşımına uğradı; Gözcü'yü elle yeniden başlatın",1); };
+    setTimeout(w,800); };
+}
+async function loadVer(){ try{ VER=await api("/api/version"); paintVer(); }catch(e){} }
+loadVer(); setInterval(loadVer, 30*60*1000);
+$("#setbtn").onclick = async()=>{
+  const s=await api("/api/settings"), v=s.values, sp=s.spec, EXE=!!(VER&&VER.frozen);   // güncelleme denetimi yalnızca exe'de
+  const F=[["cpu_pct","CPU uyarı eşiği (%)"],["mem_pct","Bellek uyarı eşiği (%)"],["cpu_secs","Eşiğin üzerinde kalma süresi (sn)"],["disk_pct","Disk doluluk eşiği (%)"],
+           ["temp_warn","Sıcaklık uyarısı (°C, 2 dk)"],["temp_high","Yüksek sıcaklık (°C, 1 dk)"]];
+  const r=await uiAsk({title:"Ayarlar",ok:"Kaydet",inputs:[],
+    text:"Otomatik uyarıların eşikleri. Değerler bu bilgisayarda (settings.json) saklanır ve hemen geçerli olur.",
+    html:`<div style="display:grid;grid-template-columns:1fr 1fr;gap:0 14px">`+F.map(([k,l])=>`<label class="mdl-lb">${esc(l)}<input class="mdl-in" data-k="${k}" type="number" min="${sp[k].min}" max="${sp[k].max}" value="${esc(v[k])}" title="Varsayılan ${sp[k].default} · ${sp[k].min}–${sp[k].max}"></label>`).join("")+`</div>`+
+      (EXE?`<div class="mdl-lb" style="margin-top:16px">Yeni sürüm denetimi — açıksa günde bir kez GitHub'a bakılır; hiçbir şey kendiliğinden indirilmez.</div>`:""),
+    choices:EXE?[{label:"Kapalı (yalnızca elle)",value:"off"},{label:"Günde bir denetle",value:"on"}]:null,choice:v.update_check?"on":"off"});
+  if(r===null) return;
+  const body=EXE?{update_check:r.choice==="on"}:{}; F.forEach(([k])=>{ if(String(r[k]).trim()!=="") body[k]=+r[k]; });
+  const x=await post("/api/settings",body);
+  if(!x.ok){ toast(x.error||"Kaydedilemedi",1); return; }
+  const fixed=F.filter(([k])=>body[k]!=null && +x.values[k]!==+body[k]).map(([k,l])=>`${l.split(" (")[0]}: ${x.values[k]}`);
+  toast(fixed.length?"Kaydedildi — izin verilen aralığa çekilenler: "+fixed.join(", "):"Ayarlar kaydedildi"); loadVer();
+};
+let GEOI=null, GEOPOLL=null;
+async function loadGeo(){ const el=$("#geobox"); if(!el) return; try{ GEOI=await api("/api/geo"); }catch(e){ return; }
+  const g=GEOI, run=g.dl.state==="run";
+  const st = !g.available ? '<span class="warn">modül yüklenemedi</span>' : g.ready ? `<span class="ok">●</span> yüklü: <span class="mono">${esc(g.source)}</span>`
+    : g.status==="yüklenmedi" ? "yükleniyor…" : `<span class="warn">●</span> ${esc(g.status)} — ülke ve kuruluş sütunları boş kalır`;
+  el.innerHTML = `<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><div style="flex:1;min-width:220px">${st}`+
+    (g.dl.msg&&g.dl.state!=="idle"?`<div class="${g.dl.state==="err"?"bad":"muted"}" style="margin-top:4px">${esc(g.dl.msg)}</div>`:"")+
+    `</div><button class="sm" id="geodl" ${run||!g.available?"disabled":""}>${run?"İndiriliyor…":g.ready?"⬇ Güncelle":"⬇ İndir"}</button></div>`;
+  $("#geodl").onclick=async()=>{ if(!await uiConfirm("Ücretsiz DB-IP Lite ülke ve kuruluş (ASN) veritabanları download.db-ip.com adresinden indirilsin mi?\n\nYaklaşık 15 MB; geodata klasörüne kaydedilir. Yalnızca bu düğmeye bastığınızda internete çıkılır; IP sorguları yine tamamen çevrimdışı yapılır. Veri: DB-IP, CC BY 4.0.",{title:"IP veritabanını indir",ok:"İndir",danger:false})) return;
+    const r=await post("/api/geo/download",{}); if(!r.ok){ toast(r.error,1); return; } loadGeo(); };
+  clearTimeout(GEOPOLL); if(run) GEOPOLL=setTimeout(loadGeo,1500); else if(g.status==="yüklenmedi") GEOPOLL=setTimeout(loadGeo,4000); }
 let TG=null;
 async function loadTg(){ TG=await api("/api/notify"); const b=$("#tgbtn"); if(!b) return;
   b.innerHTML = TG.enabled ? `<span class="ok">●</span> Telegram` : "✈ Telegram";
@@ -750,6 +809,14 @@ function plist(el, arr, val, bar){ const mx=Math.max(1,...arr.map(bar)); el.inne
 $("#insights").addEventListener("click",e=>{ const r=e.target.closest("[data-go]"); if(r) location.hash=r.dataset.go; });
 ["#topcpu","#topmem","#topio"].forEach(s=>$(s).addEventListener("click",e=>{const r=e.target.closest("[data-pid]"); if(r) openProc(+r.dataset.pid);}));
 function alertRow(a){ return `<div class="li"><div class="n" title="${esc(a.msg)}"><span class="dot ${a.level==="high"?"bad":"warn"}"></span>&nbsp; ${esc(a.msg)}</div><div class="dim mono">${tm(a.t)}</div></div>`; }
+let OVR=+lsGet("sysdash.ovrange","0")||0, RH=null, RHT=0;
+const OVRANGES=[[0,"Canlı (6 dk)"],[1,"1 saat"],[24,"24 saat"],[168,"7 gün"]];
+function paintOvRange(){ $("#ovrange").innerHTML=OVRANGES.map(([h,l])=>`<span class="chip${h===OVR?" on":""}" data-h="${h}">${l}</span>`).join(""); }
+async function loadResHist(){ if(!OVR) return; if(RH && RH.hours===OVR && Date.now()-RHT<60000) return;
+  try{ const r=await api("/api/reshist?hours="+OVR); if(r && r.t){ RH=r; RHT=Date.now(); } }catch(e){} }
+$("#ovrange").onclick=async e=>{ const c=e.target.closest(".chip"); if(!c) return; OVR=+c.dataset.h; lsSet("sysdash.ovrange",String(OVR)); paintOvRange();
+  RH=null; await loadResHist(); if(OV) renderOverview(OV); };
+paintOvRange();
 function renderOverview(o){
   const h=o.hist;
   $("#k-cpu").textContent=pct(o.cpu); $("#ks-cpu").textContent=`${o.ncpu} mantıksal çekirdek${o.freq?` · ${(o.freq/1000).toFixed(2)} GHz`:""}`;
@@ -766,8 +833,17 @@ function renderOverview(o){
   line($("#kc-down"),[{d:h.down,c:"#3fb950"}],{n:60}); line($("#kc-up"),[{d:h.up,c:"#e3b341"}],{n:60});
   line($("#kc-disk"),[{d:h.dread.map((v,i)=>v+h.dwrite[i]),c:"#58a6ff"}],{n:60});
   [["kc-cpu",-60],["kc-mem",-60],["kc-down",-60],["kc-up",-60]];
-  line($("#ch-cpu"),[{d:h.cpu,c:"#4cc2ff"},{d:h.mem,c:"#b48cff"}],{max:100,axis:true,fmt:v=>v.toFixed(0)+"%",n:180});
-  line($("#ch-net"),[{d:h.down,c:"#3fb950"},{d:h.up,c:"#e3b341"}],{axis:true,fmt:v=>rate(v),n:180});
+  const R = OVR && RH && RH.hours===OVR && RH.t.length>1 ? RH : null;   // uzun süreli geçmiş (dakikalık ortalamalar)
+  if(R){
+    line($("#ch-cpu"),[{d:R.cpu_max,c:"#2a6f96"},{d:R.cpu,c:"#4cc2ff"},{d:R.mem,c:"#b48cff"}],{max:100,axis:true,fmt:v=>v.toFixed(0)+"%"});
+    line($("#ch-net"),[{d:R.down,c:"#3fb950"},{d:R.up,c:"#e3b341"}],{axis:true,fmt:v=>rate(v)});
+    $("#ovrangecap").textContent=`${dt(R.t[0])} → ${dt(R.t[R.t.length-1])} · dakikalık ortalamalar`+(R.span<OVR*3600*0.9?" · geçmiş biriktikçe dolacak":"");
+  } else {
+    line($("#ch-cpu"),[{d:h.cpu,c:"#4cc2ff"},{d:h.mem,c:"#b48cff"}],{max:100,axis:true,fmt:v=>v.toFixed(0)+"%",n:180});
+    line($("#ch-net"),[{d:h.down,c:"#3fb950"},{d:h.up,c:"#e3b341"}],{axis:true,fmt:v=>rate(v),n:180});
+    $("#ovrangecap").textContent = OVR ? "Henüz kayıtlı geçmiş yok — dakikada bir nokta birikir; şimdilik canlı görünüm" : "";
+  }
+  $("#lg-cpumax").hidden=!R;
   $("#cpuinfo").textContent=o.cpu_name||""; $("#nettot").textContent=`↓ ${rate(o.down)}  ↑ ${rate(o.up)}`;
   $("#insights").innerHTML = (o.insights||[]).map(i=>`<div class="li" ${i.go?`data-go="${i.go}" style="cursor:pointer"`:""}><div style="white-space:normal"><span class="dot ${i.l==="bad"?"bad":i.l==="warn"?"warn":i.l==="ok"?"ok":"info"}"></span>&nbsp; ${esc(i.t)}</div>${i.go?'<span class="dim">→</span>':"<span></span>"}</div>`).join("");
   const gmx=Math.max(1,...(o.groups||[]).map(g=>g.mem));
@@ -1469,6 +1545,7 @@ function renderFlow(d){
   svg.onmouseleave=()=>all.forEach(p=>p.classList.remove("hi","lo"));
 }
 async function loadNet(force){
+  if(!GEOI||GEOI.dl.state!=="run") loadGeo();
   const d = await api("/api/network"+(force?"?force=1":""));
   $("#nics").innerHTML = d.nics.sort((a,b)=>(b.up-a.up)||((b.recv||0)-(a.recv||0))).map(n=>`<div class="card"><h3><span class="dot ${n.up?"ok":"bad"}"></span> ${esc(n.name)} <span class="r muted">${n.speed?n.speed+" Mbps":""}</span></h3>
     <div class="pcard">${n.addrs.filter(a=>a.fam!=="IPv6"||!a.addr.startsWith("fe80")).map(a=>`<div class="row"><span class="muted">${a.fam}</span><span class="mono">${esc(a.addr)}${a.mask&&a.fam==="IPv4"?" / "+esc(a.mask):""}</span></div>`).join("")}
@@ -1731,7 +1808,7 @@ $("#bsave").onclick=async()=>{ if(!await uiConfirm("Şimdiki durum referans olar
 /* ================= DÖNGÜ ================= */
 async function refreshPage(first){
   try{
-    if(CUR==="overview"&&OV) renderOverview(OV);
+    if(CUR==="overview"&&OV){ await loadResHist(); renderOverview(OV); }
     else if(CUR==="procs"){ if(first||!PAUSED){ const d=await api("/api/processes"); PROCS=d.procs; } renderProcs(); }
     else if(CUR==="conns"){ if(first||!PAUSED){ const d=await api("/api/connections"); CONNS=d.conns; } renderConns(); }
     else if(CUR==="ports"){ if(first||!PAUSED){ const d=await api("/api/ports"); PORTS=d.ports; } renderPorts(); }

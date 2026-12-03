@@ -2004,6 +2004,10 @@ def security_checks():
             f"{days:.1f} gündür yeniden başlatılmadı." + (" Bekleyen güncellemeler için yeniden başlatın." if days > 14 else ""))
     except Exception:
         pass
+    try:      # "Düzelt" / "Geri al" düğmeleri (harden modülü dosyanın aşağısında içe aktarılır)
+        attach_fixes(checks, profs)
+    except Exception:
+        traceback.print_exc()
     return checks
 
 
@@ -3082,6 +3086,154 @@ def api_network(q):
     edges = [_edge(ip, n, v) for (ip, n), v in pairs.most_common(400)]
     return {"nics": nics, "neighbors": nb, "dns": dn, "profiles": netp, "err": e1 or e2,
             "top_remote": top_remote, "by_proc": byproc.most_common(20), "edges": edges}
+
+
+# ---- Tek tıkla sertleştirme (mantık harden.py'de; burası sisteme dokunan arka uç)
+import harden   # noqa: E402
+HARDEN_FILE = os.path.join(APP_DIR, "harden_undo.json")
+_HIVES = {"HKLM": winreg.HKEY_LOCAL_MACHINE, "HKCU": winreg.HKEY_CURRENT_USER}
+_REGTYPES = {"dword": winreg.REG_DWORD, "sz": winreg.REG_SZ}
+_REGTYPE_NAMES = {winreg.REG_DWORD: "dword", winreg.REG_SZ: "sz"}
+_HARDEN_LOCK = threading.Lock()
+
+
+def harden_state(profs):
+    """Düzeltme planlarının girdisi: kayıt defteri değerleri + güvenlik duvarı profilleri (security_checks ile aynı kaynaklar)."""
+    H, U = winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER
+    return {"profs": profs or [],
+            "rdp": reg_get(H, r"SYSTEM\CurrentControlSet\Control\Terminal Server", "fDenyTSConnections", 1),
+            "nla": reg_get(H, harden.TS_KEY, "UserAuthentication", 1),
+            "smb1": reg_get(H, harden.SMB_KEY, "SMB1", None), "smb1drv": reg_get(H, harden.SMB_DRV_KEY, "Start", 4),
+            "proxy_enable": reg_get(U, harden.INET_KEY, "ProxyEnable", 0),
+            "proxy_server": reg_get(U, harden.INET_KEY, "ProxyServer", ""), "pac": reg_get(U, harden.INET_KEY, "AutoConfigURL", "")}
+
+
+def harden_load():
+    try:
+        with open(HARDEN_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def harden_save(d):
+    tmp = HARDEN_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False)
+    os.replace(tmp, HARDEN_FILE)
+
+
+def attach_fixes(checks, profs):
+    state = harden_state(profs)
+    undo = harden_load()
+    for c in checks:
+        fid = c["id"]
+        if fid not in harden.FIXABLE:
+            continue
+        if c["status"] != "ok":
+            plan = harden.build_plan(fid, state)
+            if plan:
+                c["fixid"], c["confirm"] = fid, plan["text"]
+        if fid in undo and harden.valid_ops(undo[fid].get("ops")):
+            c["undoid"], c["undotext"] = fid, harden.undo_text(fid)
+
+
+class _HardenBackend:
+    def read_reg(self, hive, key, name):
+        try:
+            with winreg.OpenKey(_HIVES[hive], key) as k:
+                v, t = winreg.QueryValueEx(k, name)
+            return v, _REGTYPE_NAMES.get(t, "sz")
+        except OSError:
+            return None
+
+    def write_reg(self, hive, key, name, value, typ):
+        with winreg.CreateKeyEx(_HIVES[hive], key, 0, winreg.KEY_SET_VALUE) as k:
+            winreg.SetValueEx(k, name, 0, _REGTYPES[typ], value)
+
+    def delete_reg(self, hive, key, name):
+        try:
+            with winreg.OpenKey(_HIVES[hive], key, 0, winreg.KEY_SET_VALUE) as k:
+                winreg.DeleteValue(k, name)
+        except OSError:
+            pass
+
+    def get_fw(self, profile):
+        rows = ps_json("Get-NetFirewallProfile -Name $env:GZ_PROFILE | ForEach-Object { [pscustomobject]@{"
+                       " enabled=\"$($_.Enabled)\"; logBlocked=\"$($_.LogBlocked)\"; logAllowed=\"$($_.LogAllowed)\";"
+                       " logMax=\"$($_.LogMaxSizeKilobytes)\"} } | ConvertTo-Json -Compress",
+                       timeout=30, env_extra={"GZ_PROFILE": profile})
+        return rows[0] if rows else {}
+
+    def set_fw(self, profile, **kw):
+        args, env = [], {"GZ_PROFILE": profile}
+        for k, flag in (("enabled", "-Enabled"), ("logBlocked", "-LogBlocked"), ("logAllowed", "-LogAllowed")):
+            if k in kw:
+                args.append(f"{flag} ${'true' if kw[k] else 'false'}")
+        if kw.get("max"):
+            args.append("-LogMaxSizeKilobytes ([int]$env:GZ_MAX)")
+            env["GZ_MAX"] = str(int(kw["max"]))
+        code, out, err = run_ps("Set-NetFirewallProfile -Name $env:GZ_PROFILE " + " ".join(args) + " -ErrorAction Stop",
+                                timeout=60, env_extra=env)
+        if code != 0:
+            raise RuntimeError(clean_ps_err(err) or "Güvenlik duvarı ayarı yazılamadı")
+
+
+def post_harden(b):
+    need_admin()
+    fid = str(b.get("id") or "")
+    if fid not in harden.FIXABLE:
+        return {"ok": False, "error": "Bu madde otomatik düzeltilemez"}
+    with _HARDEN_LOCK:
+        profs = CACHE["fw_profiles"].get(True)[0]
+        plan = harden.build_plan(fid, harden_state(profs))
+        if not plan:
+            return {"ok": False, "error": "Düzeltilecek bir şey kalmamış (durum değişmiş olabilir). Listeyi yenileyin."}
+        be = _HardenBackend()
+        done = []
+        try:
+            for op in plan["ops"]:
+                done.extend(reversed(harden.apply_ops([op], be)))      # her işlemden hemen sonra geri alma kaydı tut
+        except Exception as e:
+            try:      # yarım kalan düzeltmeyi geri sar
+                harden.apply_ops(list(reversed(done)), be)
+            except Exception:
+                pass
+            MON.add_event("action", "warn", f"Sertleştirme başarısız: {harden.FIXABLE[fid]}: {e}")
+            return {"ok": False, "error": f"Uygulanamadı: {e}"}
+        undo = list(reversed(done))
+        store = harden_load()
+        harden.record(store, fid, undo)
+        try:
+            harden_save(store)
+        except OSError:
+            pass
+    CACHE["fw_profiles"].get(True)
+    MON.add_event("action", "warn", f"Sertleştirme uygulandı: {harden.FIXABLE[fid]}")
+    return {"ok": True}
+
+
+def post_harden_undo(b):
+    need_admin()
+    fid = str(b.get("id") or "")
+    with _HARDEN_LOCK:
+        store = harden_load()
+        ent = store.get(fid)
+        if not ent or not harden.valid_ops(ent.get("ops")):
+            return {"ok": False, "error": "Geri alınacak kayıt yok"}
+        try:
+            harden.apply_ops(ent["ops"], _HardenBackend())
+        except Exception as e:
+            return {"ok": False, "error": f"Geri alınamadı: {e}"}
+        store.pop(fid, None)
+        try:
+            harden_save(store)
+        except OSError:
+            pass
+    CACHE["fw_profiles"].get(True)
+    MON.add_event("action", "warn", f"Sertleştirme geri alındı: {harden.FIXABLE.get(fid, fid)}")
+    return {"ok": True}
 
 
 def api_security(q):
@@ -5136,7 +5288,7 @@ POST_ROUTES = {
     "/api/fw/logging": post_fw_logging, "/api/startup/toggle": post_startup_toggle, "/api/reveal": post_reveal, "/api/scan": post_scan,
     "/api/scan/cancel": post_scan_cancel, "/api/elevate": post_elevate, "/api/alerts/clear": post_clear_alerts,
     "/api/suspend": post_suspend, "/api/priority": post_priority, "/api/baseline/save": post_baseline_save,
-    "/api/cleanup": post_cleanup,
+    "/api/cleanup": post_cleanup, "/api/harden": post_harden, "/api/harden/undo": post_harden_undo,
     "/api/settings": post_settings, "/api/update/check": post_update_check, "/api/update/install": post_update_install, "/api/notify/summary": post_summary_send, "/api/addr/lookup": post_addr_lookup,
     "/api/lan/meta": post_lan_meta, "/api/lan/forget": post_lan_forget, "/api/lan/sweep": post_lan_sweep, "/api/lan/ports": post_lan_ports,
     "/api/lan/upnp": post_lan_upnp, "/api/locks": post_locks, "/api/locks/delete": post_locks_delete,

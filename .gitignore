@@ -15,6 +15,7 @@ settings.json
 reshist.jsonl
 prochist.jsonl
 persist_snapshot.json
+harden_undo.json
 pin.json
 summary_state.json
 lan_devices.json

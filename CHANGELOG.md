@@ -6,6 +6,10 @@ Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürü
 
 Kapsamlı bir kod incelemesinin sonuçları: yeni özellik yok, güvenlik sertleştirmeleri, daha az yanlış alarm ve belirgin biçimde daha düşük CPU kullanımı.
 
+### Yeni
+
+- **Tek tıkla sertleştirme** (Güvenlik Kontrolü): güvenlik duvarı profili kapalıysa, güvenlik duvarı günlüğü kapalıysa, SMBv1 açıksa, Uzak Masaüstü açık ve NLA kapalıysa ya da sistem proxy'si tanımlıysa maddenin yanında **Düzelt** düğmesi çıkar. Düğme yönetici ister, onay penceresinde tam olarak neyin değişeceğini yazar, olay günlüğüne kaydeder ve önceki değeri saklar; **Geri al** ile eski hale dönülür. Otomatik düzeltilemeyen maddelerde düğme yoktur.
+
 ### Güvenlik
 
 - Gözcü yardımcı programları (PowerShell, netsh, ping…) artık tam yollarıyla ve System32 çalışma klasöründen başlatıyor. Önceden çalışma

@@ -54,6 +54,7 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
 
 ## Ek özellikler
 
+- **Tek tıkla sertleştirme** (Güvenlik Kontrolü): yalnızca güvenle ve geri alınabilir biçimde düzeltilebilen maddelerde **Düzelt** düğmesi vardır: kapalı güvenlik duvarı profilleri, kapalı güvenlik duvarı günlüğü, açık SMBv1, NLA'sız Uzak Masaüstü ve tanımlı sistem proxy'si. Her düzeltme yönetici ister, onay penceresinde tam olarak neyin değişeceğini söyler, olay günlüğüne yazılır ve değişiklikten önceki değer `harden_undo.json`'a kaydedilir; **Geri al** düğmesi o değeri geri yazar. Diğer maddeler (antivirüs, UAC, hesaplar, paylaşımlar…) bilerek otomatik düzeltilmez. Proxy ayarı oturum açmış kullanıcıya aittir.
 - **Komut paleti (`Ctrl+K`)**: sayfalara git, işlem ara (ad / PID / yol) ve aç, IP yazıp engelle, hızlı eylemler çalıştır. `/` sayfadaki arama kutusuna odaklanır, `Alt+1…0` sayfalar arasında geçer.
 - **Açık / koyu tema** (üst çubuktaki ☀/☾) ve **masaüstü + sesli bildirim** (yeni uyarılarda; yüksek öncelikte ses çalar).
 - **İşlem ağacı**: İşlemler sekmesinde “Ağaç görünümü”. İşlem ayrıntısında **askıya al / devam ettir** ve **öncelik değiştirme**; kritik sistem işlemleri (csrss, lsass…) sonlandırmaya/askıya almaya karşı korunur.
@@ -197,7 +198,7 @@ Panel normal kullanıcıyla da çalışır; sol alttaki **“Yönetici olarak ye
 
 ## Yerel veri dosyaları (depoya girmez)
 
-`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json`, `thermal.jsonl`, `thermal_state.json`, `reshist.jsonl`, `prochist.jsonl`, `settings.json`, `persist_snapshot.json`, `pin.json`, `summary_state.json`, `lan_devices.json`, `usb_devices.json`, `gozcu.log` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
+`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json`, `thermal.jsonl`, `thermal_state.json`, `reshist.jsonl`, `prochist.jsonl`, `settings.json`, `persist_snapshot.json`, `harden_undo.json`, `pin.json`, `summary_state.json`, `lan_devices.json`, `usb_devices.json`, `gozcu.log` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
 Hepsi yalnızca bu bilgisayarda durur. İndirdiğiniz IP veritabanları için `geodata/README.md`'ye bakın.
 
 ## Geliştirme ve testler

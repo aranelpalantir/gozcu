@@ -18,6 +18,7 @@ Country/ASN lookups use an offline database, so lookups never leave your machine
 
 ## Features
 
+- **One-click hardening** (Security Check): items that can be fixed safely and reversibly get a **Fix** button: disabled firewall profiles, firewall logging, SMBv1, Remote Desktop without NLA and a system proxy. Each fix needs admin, shows exactly what will change, is logged as an event, and stores the previous value (`harden_undo.json`) so an **Undo** button can restore it. Everything else is deliberately left manual.
 - **Processes:** CPU/memory/IO, digital signature status, parent chain, command line, SHA-256, a 0–100 risk score, and rules for suspicious command lines
   (encoded PowerShell, download-and-run, LOLBin abuse, Office → shell chains).
 - **Network:** all TCP/UDP connections, listening ports with a risk database, per-process and per-connection traffic via Windows **ETW** (no driver needed),

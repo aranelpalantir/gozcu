@@ -20,6 +20,6 @@ jobs:
       - name: Bağımlılıkları kur
         run: python -m pip install --quiet -r requirements.txt -r requirements-dev.txt
       - name: Sözdizimi ve tanımsız ad denetimi
-        run: python -m pyflakes sysdash.py etwnet.py thermal.py notify.py geoip.py settings.py reshist.py updater.py persist.py hostsfile.py tray.py auth.py summary.py prochist.py addrinfo.py lanwatch.py lockfile.py ransom.py certwatch.py programs.py logons.py usbwatch.py syspath.py tests
+        run: python -m pyflakes sysdash.py etwnet.py thermal.py notify.py geoip.py settings.py reshist.py updater.py persist.py harden.py hostsfile.py tray.py auth.py summary.py prochist.py addrinfo.py lanwatch.py lockfile.py ransom.py certwatch.py programs.py logons.py usbwatch.py syspath.py tests
       - name: Testler
         run: python -m pytest -q tests

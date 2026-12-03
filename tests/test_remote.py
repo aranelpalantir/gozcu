@@ -2,6 +2,7 @@
 import json
 import subprocess
 import sys
+import time
 import urllib.parse
 
 import psutil
@@ -303,7 +304,12 @@ def test_suspend_verifies_identity_and_protected(sd):
         assert not ok
         # doğru kimlik
         ok, text = sd._tg_action("suspend", {"pid": child.pid, "name": name, "created": p.create_time()})
-        assert ok and p.status() == psutil.STATUS_STOPPED
+        assert ok
+        for _ in range(40):          # askıya alma durumu işlem listesine hemen yansımayabilir (yük altında gecikir)
+            if p.status() == psutil.STATUS_STOPPED:
+                break
+            time.sleep(0.05)
+        assert p.status() == psutil.STATUS_STOPPED
         p.resume()
     finally:
         child.kill()

@@ -384,6 +384,7 @@ kbd{font:11px var(--mono);background:var(--panel2);border:1px solid var(--border
         <div class="toolbar">
           <select id="ahdays"><option value="7">Son 7 gün</option><option value="30" selected>Son 30 gün</option><option value="90">Son 90 gün</option><option value="365">Son 1 yıl</option></select>
           <input type="search" id="ahq" placeholder="Uyarı, işlem ara…">
+          <label class="chk"><input type="checkbox" id="ahgroup"> Programa göre grupla</label>
           <span class="grow"></span><span class="count" id="ahcount"></span>
         </div>
         <div class="tw" id="ahtable"></div>
@@ -1491,8 +1492,9 @@ $("#supbtn").onclick=async()=>{
 };
 let AH=null, AHT=0;
 async function loadAhist(){ const d=$("#ahdays").value;
+  if($("#ahgroup").checked){ if(!INCG||INCG.days!==+d||Date.now()-AHT>10000){ await loadIncidents(); AHT=Date.now(); } else renderIncidents(); return; }
   if(!AH||AH.days!==+d||Date.now()-AHT>10000){ AH=await api("/api/alerthistory?days="+d); AHT=Date.now(); } renderAhist(); }
-function renderAhist(){ if(!AH) return; const q=$("#ahq").value.toLowerCase();
+function renderAhist(){ if($("#ahgroup").checked){ renderIncidents(); return; } if(!AH) return; const q=$("#ahq").value.toLowerCase();
   const rows=(AH.rows||[]).filter(r=>!q||((r.msg||"")+" "+(r.name||"")+" "+(r.cat||"")).toLowerCase().includes(q));
   const n=table($("#ahtable"),"ahist",[
     {k:"t",l:"Tarih",s:r=>r.t,f:r=>`<span class="muted">${dt(r.t)}</span>`},
@@ -1500,7 +1502,70 @@ function renderAhist(){ if(!AH) return; const q=$("#ahq").value.toLowerCase();
     {k:"name",l:"İşlem",f:r=>esc(r.name||"")},{k:"msg",l:"Uyarı",f:r=>esc(r.msg||"")},
   ], rows, {sort:"t",max:1500,empty:"Kayıtlı uyarı yok"});
   $("#ahcount").textContent=`${n} uyarı`; }
-$("#ahdays").addEventListener("change",()=>{ AH=null; loadAhist(); }); $("#ahq").addEventListener("input",renderAhist);
+$("#ahdays").addEventListener("change",()=>{ AH=null; INCG=null; loadAhist(); }); $("#ahq").addEventListener("input",renderAhist);
+
+/* ---------- olay dosyası: uyarıları programa göre grupla ---------- */
+let INCG=null;
+async function loadIncidents(){ INCG=await api("/api/incidents?days="+$("#ahdays").value); renderIncidents(); }
+function renderIncidents(){ if(!INCG) return; const q=$("#ahq").value.toLowerCase();
+  const rows=INCG.groups.filter(g=>!q||(g.name+" "+g.exe+" "+g.cats.map(c=>c.cat).join(" ")).toLowerCase().includes(q));
+  const n=table($("#ahtable"),"inc",[
+    {k:"name",l:"Program",cls:"cap",f:g=>`<b>${esc(g.name)}</b>`+(g.exe?`<span class="sub mono" title="${esc(g.exe)}">${esc(g.exe)}</span>`:"")},
+    {k:"level",l:"Seviye",s:g=>g.high*100000+g.warn,f:g=>`<span class="tag ${g.level==="high"?"bad":g.level==="warn"?"warn":""}">${g.level==="high"?"Yüksek":g.level==="warn"?"Orta":"Bilgi"}</span>`},
+    {k:"count",l:"Uyarı",num:1,f:g=>`<b>${g.count}</b>`+(g.high?` <span class="muted">(${g.high} yüksek)</span>`:"")},
+    {k:"cats",l:"Türler",f:g=>`<span class="muted">${g.cats.slice(0,4).map(c=>esc(c.cat)+" ×"+c.n).join(", ")}</span>`},
+    {k:"first",l:"İlk görülme",s:g=>g.first,f:g=>`<span class="muted">${dt(g.first)}</span>`},
+    {k:"last",l:"Son görülme",s:g=>g.last,f:g=>`<span class="muted">${dt(g.last)}</span>`},
+    {k:"_a",l:"",f:g=>g.named?`<button class="sm" data-inc="${esc(g.key)}">Olay dosyası</button>`:""}],
+    rows,{sort:"last",max:500,empty:"Kayıtlı uyarı yok"});
+  $("#ahcount").textContent=`${n} program`; }
+$("#ahgroup").addEventListener("change",()=>{ AH=null; INCG=null; loadAhist(); });
+$("#ahtable").addEventListener("click",e=>{ const b=e.target.closest("[data-inc]"); if(!b) return;
+  const g=(INCG?.groups||[]).find(x=>x.key===b.dataset.inc); if(g) openIncident(g); });
+let INCD=null;
+const INC_LVL={high:"Yüksek",warn:"Orta",info:"Bilgi"};
+const sigText=s=>s?`${({Valid:"İmzalı",NotSigned:"İmzasız",HashMismatch:"Bozuk imza",NotTrusted:"Güvenilmeyen"})[s.s]||s.s||""} ${s.n||""}`.trim():"bilinmiyor";
+const addrText=a=>[a.ip+(a.port?":"+a.port:""), a.host, a.cc?(a.cc+" "+ccName(a.cc)):"", a.org].filter(Boolean).join(" · ");
+async function openIncident(g){
+  $("#drawer").classList.add("on"); $("#dtitle").textContent="Olay dosyası: "+g.name; $("#dbody").innerHTML='<div class="prog"><i></i></div>';
+  let d; try{ d=await api(`/api/incident?name=${encodeURIComponent(g.name)}&exe=${encodeURIComponent(g.exe)}&days=${Math.max(+$("#ahdays").value,30)}`); }catch(e){ return; }
+  if(!d.ok){ $("#dbody").innerHTML=`<div class="empty">${esc(d.error||"Okunamadı")}</div>`; return; }
+  INCD=d; const G=d.group, sect=t=>`<div class="sect">${t}</div>`;
+  const kv=[["Program",`<b>${esc(G.name)}</b>`],["Yol",`<span class="mono">${esc(G.exe||"(kayıtlı uyarılarda yol yok)")}</span>`],
+    ["İlk / son görülme",`${dt(G.first)} → ${dt(G.last)}`],["Uyarılar",`${G.count} (${G.high} yüksek, ${G.warn} orta)`],
+    ["İmza",d.sig?`${sigTag(d.sig.s)} ${esc(d.sig.n||"")}`:'<span class="dim">bilinmiyor</span>'],
+    ["SHA-256",d.sha256?`<span class="mono" style="font-size:11px">${esc(d.sha256)}</span>`:'<span class="dim">–</span>'],
+    ["Şu an",d.live?`çalışıyor (PID ${d.pid})`:"çalışmıyor"],["Komut satırı",d.cmdline?`<span class="mono">${esc(d.cmdline)}</span>`:""]];
+  const par=d.parents.length?d.parents.map(p=>esc(p.name)+" ("+p.pid+")").join(" ← "):(G.parents.length?esc(G.parents.join(", "))+' <span class="muted">(uyarı kayıtlarından)</span>':"–");
+  $("#dbody").innerHTML=`<dl class="kv">${kv.filter(r=>r[1]).map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
+    ${sect("Üst işlem zinciri")}<div>${par}</div>
+    ${sect(`Bağlandığı adresler (${d.addrs.length})`)}${d.addrs.length?`<div class="list">${d.addrs.map(a=>`<div class="li"><div style="white-space:normal;min-width:0"><span class="mono">${esc(a.ip)}${a.port?":"+esc(a.port):""}</span> <span class="muted">${esc([a.cls!=="public"?({private:"yerel ağ",loopback:"loopback",linklocal:"link-local"}[a.cls]||a.cls):"",a.host,a.cc?a.cc+" "+ccName(a.cc):"",a.org].filter(Boolean).join(" · "))}</span> ${a.live?'<span class="tag ok">şu an bağlı</span>':'<span class="tag">uyarıdan</span>'}</div></div>`).join("")}</div>`:'<div class="muted">–</div>'}
+    ${sect(`Dokunduğu kalıcılık kayıtları (${d.persist.length})`)}${d.persist.length?d.persist.map(p=>`<div class="li"><div style="white-space:normal;min-width:0"><b>${esc(p.kind)}</b> ${esc(p.name)} <span class="muted">${esc(p.where)}</span><br><span class="mono muted" style="font-size:11.5px">${esc(p.cmd)}</span></div></div>`).join(""):'<div class="muted">–</div>'}
+    ${sect(`Uyarılar (zaman sırasıyla${G.total_rows>G.rows.length?`, son ${G.rows.length} / ${G.total_rows}`:""})`)}<div style="max-height:360px;overflow:auto">${G.rows.map(r=>`<div class="fwi" style="align-items:flex-start"><span class="tag ${r.level==="high"?"bad":"warn"}">${INC_LVL[r.level]||esc(r.level)}</span><span style="flex:1;min-width:200px"><span class="dim mono">${dt(r.t)}</span> <span class="muted">${esc(r.cat||"")}</span><br>${esc(r.msg)}</span></div>`).join("")}</div>
+    ${d.events.length?sect(`İlgili olaylar (${d.events.length})`)+`<div class="mono muted" style="font-size:11.5px;max-height:200px;overflow:auto">${d.events.map(e=>esc(dt(e.t)+"  "+e.kind+"  "+e.msg)).join("<br>")}</div>`:""}
+    <div class="acts"><button id="increp">Rapor olarak indir (HTML)</button> ${G.exe&&d.exe_exists?`<button id="increv" class="sm">Klasörde göster</button>`:""}</div>
+    <p class="muted" style="font-size:12px">Rapor tek dosyalık, kendi kendine yeten bir HTML'dir; bu bilgisayardaki yolları ve adresleri içerir, paylaşmadan önce gözden geçirin.</p>`;
+  $("#increp").onclick=()=>downloadIncidentReport(d);
+  const rv=$("#increv"); if(rv) rv.onclick=()=>post("/api/reveal",{path:G.exe});
+}
+function incidentReportHtml(d){
+  const G=d.group, e=esc, now=new Date().toLocaleString("tr-TR");
+  const row=(k,v)=>`<tr><th>${e(k)}</th><td>${v}</td></tr>`;
+  const css="body{font:14px/1.5 Segoe UI,system-ui,sans-serif;max-width:900px;margin:24px auto;padding:0 16px;color:#1b2430}h1{font-size:22px}h2{font-size:16px;margin-top:26px;border-bottom:1px solid #ccd3dc;padding-bottom:4px}table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:4px 8px;border-bottom:1px solid #e6eaef;font-size:13px}th{width:180px;color:#556}.m{font-family:Consolas,monospace;font-size:12px;word-break:break-all}.h{color:#b3261e;font-weight:600}.w{color:#8a5a00;font-weight:600}.s{color:#667;font-size:12px}";
+  return `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${e("Olay dosyası: "+G.name)}</title><style>${css}</style></head><body>
+<h1>Olay dosyası: ${e(G.name)}</h1><p class="s">Gözcü tarafından ${e(now)} tarihinde oluşturuldu. Uyarılar kalıcı uyarı geçmişinden alınmıştır.</p>
+<h2>Özet</h2><table>${row("Program",e(G.name))}${row("Yol",`<span class="m">${e(G.exe||"(kayıtlı değil)")}</span>`)}${row("İlk görülme",e(dt(G.first)))}${row("Son görülme",e(dt(G.last)))}${row("Uyarı sayısı",e(`${G.count} (${G.high} yüksek, ${G.warn} orta)`))}${row("Türler",e(G.cats.map(c=>c.cat+" ×"+c.n).join(", ")||"–"))}${row("İmza",e(sigText(d.sig)))}${row("SHA-256",`<span class="m">${e(d.sha256||"–")}</span>`)}${row("Çalışma durumu",e(d.live?"çalışıyor (PID "+d.pid+")":"çalışmıyor"))}${d.cmdline?row("Komut satırı",`<span class="m">${e(d.cmdline)}</span>`):""}</table>
+<h2>Üst işlem zinciri</h2><p>${d.parents.length?e(d.parents.map(p=>p.name+" ("+p.pid+")").join(" ← ")):e(G.parents.length?G.parents.join(", "):"–")}</p>
+<h2>Bağlandığı adresler (${d.addrs.length})</h2>${d.addrs.length?`<table>${d.addrs.map(a=>`<tr><td class="m">${e(a.ip+(a.port?":"+a.port:""))}</td><td>${e(addrText({...a,ip:"",port:0}).replace(/^ · /,""))}</td><td>${e(a.live?"şu an bağlı":"uyarı iletisinde geçiyor")}</td></tr>`).join("")}</table>`:"<p>–</p>"}
+<h2>Dokunduğu kalıcılık kayıtları (${d.persist.length})</h2>${d.persist.length?`<table>${d.persist.map(p=>`<tr><td>${e(p.kind)}</td><td>${e(p.name)} <span class="s">${e(p.where)}</span><br><span class="m">${e(p.cmd)}</span></td></tr>`).join("")}</table>`:"<p>–</p>"}
+<h2>Uyarılar (zaman sırasıyla${G.total_rows>G.rows.length?`, son ${G.rows.length} / ${G.total_rows}`:""})</h2><table>${G.rows.map(r=>`<tr><td class="s" style="white-space:nowrap">${e(dt(r.t))}</td><td class="${r.level==="high"?"h":"w"}">${e(INC_LVL[r.level]||r.level||"")}</td><td><span class="s">${e(r.cat||"")}</span><br>${e(r.msg)}</td></tr>`).join("")}</table>
+${d.events.length?`<h2>İlgili olaylar (${d.events.length})</h2><table>${d.events.map(x=>`<tr><td class="s" style="white-space:nowrap">${e(dt(x.t))}</td><td class="s">${e(x.kind)}</td><td>${e(x.msg)}</td></tr>`).join("")}</table>`:""}
+</body></html>`; }
+function downloadIncidentReport(d){
+  const blob=new Blob([incidentReportHtml(d)],{type:"text/html;charset=utf-8"}), a=document.createElement("a");
+  const nm=(d.group.name||"olay").replace(/[^A-Za-z0-9._-]+/g,"_").slice(0,40);
+  a.href=URL.createObjectURL(blob); a.download=`gozcu-olay-${nm}-${new Date().toISOString().slice(0,10)}.html`; document.body.appendChild(a); a.click();
+  setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },1000); toast("Rapor indirildi"); }
 
 let ACT_SIG="";
 async function loadActAlerts(){

@@ -1202,6 +1202,10 @@ def _sup_load():
 def persist_alert(ev):
     try:
         row = {k: ev.get(k) for k in ("t", "level", "msg", "name", "cat", "pid", "parent")}
+        try:      # olay dosyası uyarıları ad + exe yoluna göre gruplar: yol, uyarı anındaki işlem listesinden alınır
+            row["exe"] = ev.get("exe") or (MON.snapshot.get("procs", {}).get(ev.get("pid")) or {}).get("exe") or ""
+        except Exception:
+            row["exe"] = ""
         with _alog_lock, open(ALERT_LOG, "a", encoding="utf-8") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
     except OSError:
@@ -2977,8 +2981,7 @@ def post_suppress_remove(b):
     return {"ok": True}
 
 
-def api_alerthistory(q):
-    days = max(1, min(365, int(q.get("days", ["30"])[0])))
+def _alert_rows(days):
     lo = time.time() - days * 86400
     rows = []
     try:
@@ -2988,11 +2991,86 @@ def api_alerthistory(q):
                     r = json.loads(line)
                 except ValueError:
                     continue
-                if r.get("t", 0) >= lo:
+                if isinstance(r, dict) and r.get("t", 0) >= lo:
                     rows.append(r)
     except OSError:
         pass
-    return {"rows": rows[-3000:][::-1], "days": days}
+    return rows
+
+
+def api_alerthistory(q):
+    days = max(1, min(365, int(q.get("days", ["30"])[0])))
+    return {"rows": _alert_rows(days)[-3000:][::-1], "days": days}
+
+
+# ---- Olay dosyası: aynı programa ait uyarılar tek olay altında (mantık incidents.py'de; yeni izleme yok)
+import incidents   # noqa: E402
+
+
+def api_incidents(q):
+    days = max(1, min(365, int(q.get("days", ["30"])[0])))
+    gs = incidents.group_rows(_alert_rows(days)[-6000:], max_rows=0)
+    for g in gs:
+        g.pop("rows", None)
+    return {"groups": gs, "days": days}
+
+
+def _addr_brief(ip, live=False, port=None, proto="", status=""):
+    cls = ip_class(ip)
+    g = (GEO.lookup(ip) if GEO and cls == "public" else None) or {}
+    host = (NETTRACE.host_of(ip) if NETTRACE else None) or RDNS.get(ip) or ""
+    return {"ip": ip, "cls": cls, "cc": g.get("cc", ""), "org": g.get("org", ""), "host": host, "live": live,
+            "port": port, "proto": proto, "status": status}
+
+
+def api_incident(q):
+    name = (q.get("name") or [""])[0]
+    exe = (q.get("exe") or [""])[0]
+    days = max(1, min(365, int((q.get("days") or ["90"])[0])))
+    g = incidents.find(incidents.group_rows(_alert_rows(days)), incidents.group_key(name, exe))
+    if not g:
+        return {"ok": False, "error": "Bu program için kayıtlı uyarı bulunamadı"}
+    exe = g["exe"]
+    out = {"ok": True, "group": g, "live": False, "pid": 0, "sig": None, "sha256": "", "cmdline": "", "parents": [], "addrs": [],
+           "persist": [], "events": [], "exe_exists": bool(exe) and os.path.isfile(exe)}
+    if g["named"]:
+        procs = MON.snapshot.get("procs", {})
+        cand = [p for p in procs.values() if str(p.get("name", "")).lower() == g["name"].lower()
+                and (not exe or incidents.norm_exe(p.get("exe")) == incidents.norm_exe(exe))]
+        if cand:
+            d = api_process({"pid": [str(cand[0]["pid"])]})
+            if not d.get("ended") and not d.get("error"):
+                out.update(live=True, pid=d["pid"], sig=d.get("sig"), sha256=d.get("sha256") or "", cmdline=d.get("cmdline") or "",
+                           parents=[{"pid": p["pid"], "name": p["name"], "exe": p.get("exe", "")} for p in d.get("parents", [])])
+                exe = exe or d.get("exe") or ""
+                out["exe_exists"] = bool(exe) and os.path.isfile(exe)
+                seen = set()
+                for c in d.get("connections", []):
+                    if c.get("rip") and (c["rip"], c["rport"]) not in seen:
+                        seen.add((c["rip"], c["rport"]))
+                        out["addrs"].append(_addr_brief(c["rip"], True, c["rport"], c.get("proto", ""), c.get("status", "")))
+        if not out["live"] and exe and out["exe_exists"]:
+            out["sig"] = sig_of(exe)
+            out["sha256"] = sha256_file(exe)
+    have = {a["ip"] for a in out["addrs"]}
+    for ip in incidents.extract_ips(r.get("msg") for r in g["rows"]):
+        if ip not in have and len(out["addrs"]) < 40:
+            out["addrs"].append(_addr_brief(ip))
+    if g["named"]:
+        n = g["name"]
+        for src, kind in ((CACHE["startup"].v, "Başlangıç öğesi"), (CACHE["tasks"].v, "Zamanlanmış görev"), (CACHE["services"].v, "Servis")):
+            for it in (src or []):
+                text = it.get("cmd") or it.get("run") or it.get("bin") or ""
+                if incidents.touches(n, exe, text):
+                    out["persist"].append({"kind": kind, "name": it.get("name") or "", "where": it.get("source") or it.get("path") or "",
+                                           "cmd": str(text)[:300]})
+        for e in list(MON.events):
+            if e.get("kind") == "persist" and incidents.touches(n, exe, e.get("msg")):
+                out["persist"].append({"kind": "Kalıcılık olayı", "name": "", "where": dt_txt(e["t"]), "cmd": str(e.get("msg"))[:300]})
+        out["events"] = [{"t": e["t"], "kind": e.get("kind"), "level": e.get("level"), "msg": str(e.get("msg"))[:300]}
+                         for e in list(MON.events) if str(e.get("name", "")).lower() == n.lower()][-60:]
+    out["persist"] = out["persist"][:40]
+    return out
 
 
 # ---- Sureli program engelleme
@@ -5451,7 +5529,7 @@ GET_ROUTES = {
     "/api/connections": api_connections, "/api/ports": api_ports, "/api/events": api_events,
     "/api/firewall": api_firewall, "/api/fwlog": api_fwlog, "/api/etw": api_etw, "/api/etwhist": api_etwhist, "/api/etwproc": api_etwproc, "/api/etwdns": api_etwdns, "/api/timeline": api_timeline, "/api/fwhealth": api_fwhealth, "/api/notify": api_notify, "/api/fwbackups": api_fwbackups,"/api/startup": api_startup,
     "/api/network": api_network, "/api/security": api_security, "/api/scan": api_scan_status,
-    "/api/drives": api_drives, "/api/token": lambda q: {"token": TOKEN}, "/api/ping": lambda q: {"app": "gozcu"}, "/api/tray": lambda q: {"on": TRAY is not None, "ok": bool(TRAY and TRAY.ok), "status": TRAY.status if TRAY else "kapalı", "tip": tray_tip()}, "/api/suppress": api_suppress, "/api/trustports": api_trustports, "/api/alerts": api_alerts, "/api/alerthistory": api_alerthistory, "/api/autostart": api_autostart, "/api/baseline": api_baseline,
+    "/api/drives": api_drives, "/api/token": lambda q: {"token": TOKEN}, "/api/ping": lambda q: {"app": "gozcu"}, "/api/tray": lambda q: {"on": TRAY is not None, "ok": bool(TRAY and TRAY.ok), "status": TRAY.status if TRAY else "kapalı", "tip": tray_tip()}, "/api/suppress": api_suppress, "/api/trustports": api_trustports, "/api/alerts": api_alerts, "/api/alerthistory": api_alerthistory, "/api/incidents": api_incidents, "/api/incident": api_incident, "/api/autostart": api_autostart, "/api/baseline": api_baseline,
     "/api/cleanup": api_cleanup,
     "/api/settings": api_settings, "/api/log": lambda q: api_log(q), "/api/lan": api_lan, "/api/addr": api_addr, "/api/prochist": api_prochist, "/api/summary": api_summary, "/api/winget": api_winget, "/api/hosts": api_hosts, "/api/reshist": api_reshist, "/api/version": api_version, "/api/geo": api_geo,
     "/api/thermal": lambda q: THERMAL.summary(points=int((q.get("points") or ["720"])[0])) if THERMAL is not None else {"status": "yok"},

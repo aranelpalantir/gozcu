@@ -2,6 +2,14 @@
 
 Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürüm sayfasındaki notlar bu dosyadaki ilgili bölümden alınır.
 
+## v0.7.1
+
+Hata düzeltmesi.
+
+### Düzeltildi
+
+- **Güvenlik duvarı logu boş kalıyordu**: Windows'un `System32\LogFiles\Firewall` klasörü silinmişse loglama açık görünse de güvenlik duvarı hizmeti klasörü kendisi oluşturamadığı için log dosyası hiç yazılmıyor, Canlı Akış → Güvenlik duvarı logu sekmesi “loglama kapalı olabilir” diyordu. Artık *Loglamayı aç* önce klasörü oluşturup güvenlik duvarı hizmetine yazma izni veriyor; loglama açıkken klasör eksik görülürse Gözcü yönetici olarak çalışıyorsa klasörü kendisi onarıyor (10 dakikada en fazla bir kez, olay günlüğüne kaydedilir). Uyarı metni de gerçek nedeni söylüyor.
+
 ## v0.7.0
 
 Yedi yeni özellik ve kapsamlı bir kod incelemesinin sonuçları: güvenlik sertleştirmeleri, daha az yanlış alarm ve belirgin biçimde daha düşük CPU kullanımı.

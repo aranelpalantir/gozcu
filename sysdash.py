@@ -2746,10 +2746,68 @@ def post_notify_save(b):
         return {"ok": False, "error": "notify modülü yüklenemedi"}
     level = b.get("min")
     if level == "off":
+        was = NOTIFY.remote
         NOTIFY.disable()
+        if was:
+            MON.add_event("action", "warn", "Telegram'dan uzaktan müdahale kapatıldı (bildirimler kapandı)")
         return {"ok": True, **NOTIFY.status()}
-    ok, e = NOTIFY.configure(token=b.get("token"), chat=b.get("chat"), min_level=level, enabled=True)
+    was_remote = NOTIFY.remote
+    ok, e = NOTIFY.configure(token=b.get("token"), chat=b.get("chat"), min_level=level, enabled=True,
+                             remote_on=bool(b.get("remote")) if "remote" in b else None)
+    if ok and NOTIFY.remote != was_remote:
+        MON.add_event("action", "warn", "Telegram'dan uzaktan müdahale " + ("AÇILDI" if NOTIFY.remote else "kapatıldı"))
     return {"ok": ok, "error": e, **NOTIFY.status()}
+
+
+# ---- Telegram'dan uzaktan müdahale (güvenlik kuralları remote.py'de; burası eylemler)
+REMOTE_NETCUT_MIN = 15      # uzaktan kesilen internet bu kadar dakika sonra kendiliğinden açılır (Telegram'ı da keseceği için)
+
+
+def _tg_buttons(ev):
+    """Bir uyarı mesajının altına konacak düğmeler: (etiket, eylem, sunucuda tutulan veri). Yalnızca üç dar eylem."""
+    out = [(f"İnterneti kes ({REMOTE_NETCUT_MIN} dk)", "netcut", {"minutes": REMOTE_NETCUT_MIN})]
+    pid = ev.get("pid")
+    pr = MON.snapshot.get("procs", {}).get(pid) if isinstance(pid, int) else None
+    if pr and pr.get("name", "").lower() not in PROTECTED and pid not in (0, 4, os.getpid()):
+        out.append(("İşlemi askıya al", "suspend", {"pid": pid, "name": pr["name"], "created": float(pr.get("created") or 0)}))
+    if ev.get("cat") and ev.get("name"):
+        out.append(("Sustur", "mute", {"cat": ev["cat"], "name": ev["name"], "parent": ev.get("parent") or "",
+                                       "example": str(ev.get("msg") or "")[:200]}))
+    return out
+
+
+def _tg_action(action, payload):
+    """-> (başarılı mı, kısa sonuç metni). Sonlandırma, kural silme, PIN / ayar değiştirme burada YOK."""
+    if action == "netcut":
+        try:
+            r = post_netcut({"enable": True, "minutes": REMOTE_NETCUT_MIN})
+        except PermissionError:
+            return False, "İnternet kesilemedi: Gözcü yönetici olarak çalışmıyor."
+        return (True, f"İnternet erişimi kesildi; {REMOTE_NETCUT_MIN} dk sonra otomatik açılacak.") if r.get("ok") else \
+            (False, "İnternet kesilemedi: " + str(r.get("error") or "bilinmeyen hata"))
+    if action == "suspend":
+        pid, name = payload.get("pid"), str(payload.get("name") or "")
+        if not isinstance(pid, int) or pid in (0, 4, os.getpid()) or name.lower() in PROTECTED:
+            return False, "Bu işlem askıya alınamaz (korumalı)."
+        try:
+            p = psutil.Process(pid)
+            same = abs(p.create_time() - float(payload.get("created") or 0)) <= 1.5 and p.name().lower() == name.lower()
+        except psutil.Error:
+            return False, f"{name} artık çalışmıyor."
+        if not same:
+            return False, f"PID {pid} artık aynı işlem değil ({name} kapanmış, numara yeniden kullanılmış); dokunulmadı."
+        try:
+            p.suspend()
+        except psutil.Error as e:
+            return False, f"{name} askıya alınamadı: {e}"
+        MON.add_event("action", "warn", f"Telegram'dan uzaktan askıya alındı: {name} (PID {pid})", pid=pid, name=name)
+        return True, f"{name} (PID {pid}) askıya alındı. Gözcü panelinden devam ettirebilir ya da sonlandırabilirsiniz."
+    if action == "mute":
+        r = post_suppress_add({"cat": payload.get("cat"), "name": payload.get("name"), "parent": payload.get("parent"),
+                               "example": payload.get("example")})
+        return (True, f"{payload.get('name')} · {payload.get('cat')} uyarıları susturuldu (panelde “Susturulanlar”dan geri açılır).") \
+            if r.get("ok") else (False, str(r.get("error") or "Susturulamadı"))
+    return False, "Bilinmeyen eylem."
 
 
 def post_notify_test(b):
@@ -5851,6 +5909,9 @@ def main():
     trim_alert_log()
     threading.Thread(target=timed_loop, daemon=True).start()
     threading.Thread(target=fw_watch_loop, daemon=True).start()
+    if NOTIFY is not None:
+        NOTIFY.make_buttons, NOTIFY.on_action = _tg_buttons, _tg_action
+        NOTIFY.on_audit = lambda lvl, msg: MON.add_event("action", lvl, msg)
     if NOTIFY is not None and not os.environ.get("GOZCU_NO_NOTIFY"):   # test kopyaları gerçek bota yazmasın
         NOTIFY.start()
     if ADMIN and not (os.path.isdir(BACKUP_DIR) and any(_BK_RE.match(f) for f in os.listdir(BACKUP_DIR))):

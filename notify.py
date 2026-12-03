@@ -3,6 +3,10 @@ Gözcü - Telegram bildirimleri (istege bagli).
 
 Bot belirteci (token) Windows DPAPI ile sifrelenip telegram.json'a yazilir: yalnizca bu Windows
 kullanici hesabi cozebilir. Mesajlar yalnizca kullanicinin kendi botuna / sohbetine gider.
+
+İsteğe bağlı (varsayılan kapalı) uzaktan müdahale: uyarı mesajlarının altına "interneti kes / işlemi askıya al / sustur" düğmeleri
+eklenir ve basışlar getUpdates uzun yoklamasıyla alınır. Güvenlik kuralları remote.py'dedir (tek kullanımlık belirteç, süre sınırı,
+yalnızca kayıtlı sohbet, saatlik eylem sınırı); eylemlerin kendisi sysdash.py'den bağlanır.
 """
 import base64
 import ctypes
@@ -17,6 +21,8 @@ import urllib.parse
 import urllib.request
 from collections import deque
 from ctypes import wintypes as wt
+
+import remote
 
 API = "https://api.telegram.org/bot{token}/{method}"
 ENTROPY = b"SysDash-telegram-v1"
@@ -56,6 +62,12 @@ class Notifier(threading.Thread):
         self.token, self.chat = "", ""
         self.min, self.enabled = "high", False
         self.bot = ""
+        self.remote = False                       # uzaktan müdahale düğmeleri (varsayılan kapalı)
+        self.tokens, self.limiter = remote.TokenStore(), remote.Limiter()
+        self.make_buttons = self.on_action = self.on_audit = None      # sysdash.py bağlar
+        self.urlopen = urllib.request.urlopen     # testlerde sahte açıcı verilir
+        self._offset = None
+        self.remote_err = ""
         self.q = queue.Queue(maxsize=200)
         self.sent_times = deque()
         self.suppressed = 0
@@ -74,6 +86,7 @@ class Notifier(threading.Thread):
             self.min = d.get("min", "high") if d.get("min") in LEVELS else "high"
             self.enabled = bool(d.get("enabled")) and bool(self.token and self.chat)
             self.bot = d.get("bot", "")
+            self.remote = bool(d.get("remote")) and self.enabled
         except (OSError, ValueError):
             pass
         except Exception:
@@ -81,7 +94,7 @@ class Notifier(threading.Thread):
             self.last_err = "Kayıtlı ayarlar çözülemedi (başka bir Windows hesabı?)"
 
     def _save(self):
-        d = {"chat": self.chat, "min": self.min, "enabled": self.enabled, "bot": self.bot}
+        d = {"chat": self.chat, "min": self.min, "enabled": self.enabled, "bot": self.bot, "remote": self.remote}
         if self.token:
             d["token"] = base64.b64encode(_dpapi(self.token.encode("utf-8"), True)).decode()
         tmp = self.path + ".tmp"
@@ -92,7 +105,8 @@ class Notifier(threading.Thread):
     def status(self):
         return {"configured": bool(self.token and self.chat), "has_token": bool(self.token), "chat": self.chat,
                 "enabled": self.enabled, "min": self.min, "bot": self.bot, "last_ok": self.last_ok,
-                "last_err": self.last_err, "sent": self.sent}
+                "last_err": self.last_err, "sent": self.sent, "remote": self.remote, "remote_err": self.remote_err,
+                "remote_left": self.limiter.left()}
 
     # ---- Telegram API
     def _call(self, token, method, params=None, timeout=15):
@@ -100,7 +114,7 @@ class Notifier(threading.Thread):
         req = urllib.request.Request(API.format(token=token, method=method), data=data,
                                      headers={"User-Agent": "Gozcu"})
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with self.urlopen(req, timeout=timeout) as r:
                 return json.loads(r.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             try:
@@ -111,7 +125,7 @@ class Notifier(threading.Thread):
         except urllib.error.URLError as e:
             raise RuntimeError(f"Bağlantı kurulamadı: {e.reason}")
 
-    def configure(self, token=None, chat=None, min_level=None, enabled=None):
+    def configure(self, token=None, chat=None, min_level=None, enabled=None, remote_on=None):
         """-> (ok, hata). Belirteç verilirse dogrulanir; sohbet kimligi bos ise getUpdates ile bulunur."""
         with self.lock:
             tok = (token or "").strip() or self.token
@@ -126,7 +140,8 @@ class Notifier(threading.Thread):
             ch = str(chat or "").strip() or self.chat
             if not ch:
                 try:
-                    ups = self._call(tok, "getUpdates", {"limit": 20}).get("result", [])
+                    ups = self._call(tok, "getUpdates", {"limit": 20, "allowed_updates": json.dumps(
+                        ["message", "channel_post", "my_chat_member", "callback_query"])}).get("result", [])
                 except RuntimeError as e:
                     return False, f"Sohbet kimliği aranamadı: {e}"
                 for u in reversed(ups):
@@ -143,6 +158,8 @@ class Notifier(threading.Thread):
                 self.min = min_level
             if enabled is not None:
                 self.enabled = bool(enabled)
+            if remote_on is not None:
+                self.remote = bool(remote_on)
             try:
                 self._save()
             except Exception as e:
@@ -151,14 +168,19 @@ class Notifier(threading.Thread):
 
     def disable(self):
         self.enabled = False
+        self.remote = False
         try:
             self._save()
         except Exception:
             pass
 
-    def _send(self, text):
-        self._call(self.token, "sendMessage", {"chat_id": self.chat, "text": text[:3500],
-                                               "disable_web_page_preview": "true"})
+    def _send(self, text, markup=None, reply_to=None):
+        p = {"chat_id": self.chat, "text": text[:3500], "disable_web_page_preview": "true"}
+        if markup:
+            p["reply_markup"] = markup
+        if reply_to:
+            p["reply_to_message_id"] = reply_to
+        return self._call(self.token, "sendMessage", p)
 
     def test(self):
         if not (self.token and self.chat):
@@ -196,7 +218,7 @@ class Notifier(threading.Thread):
                 note = f"\n(Son {RATE_WINDOW // 60} dk içinde {self.suppressed} uyarı daha bastırıldı; ayrıntı için Gözcü paneline bakın)" if self.suppressed else ""
                 text = f"{head}\n{ev.get('msg', '')}\n{time.strftime('%H:%M:%S', time.localtime(ev.get('t', now)))}{note}"
                 try:
-                    self._send(text)
+                    self._send(text, self._markup(ev))
                     self.sent_times.append(time.time())
                     self.sent += 1
                     self.suppressed = 0
@@ -213,3 +235,109 @@ class Notifier(threading.Thread):
                 time.sleep(1.2)
             except Exception:
                 traceback.print_exc()
+
+    # ---- uzaktan müdahale
+    def _markup(self, ev):
+        """Uyarı mesajının altındaki satır içi düğmeler (yalnızca uzaktan müdahale açıksa). Düğme verisi yalnızca rastgele bir
+        belirteçtir; pid / komut düğmeye yazılmaz."""
+        if not (self.remote and self.make_buttons):
+            return None
+        try:
+            rows = []
+            for label, action, payload in (self.make_buttons(ev) or [])[:3]:
+                rows.append([{"text": label, "callback_data": remote.PREFIX + self.tokens.issue(action, payload)}])
+            return json.dumps({"inline_keyboard": rows}) if rows else None
+        except Exception:
+            traceback.print_exc()
+            return None
+
+    def _audit(self, level, text):
+        if self.on_audit:
+            try:
+                self.on_audit(level, text)
+            except Exception:
+                traceback.print_exc()
+
+    def _answer(self, cid, text):
+        try:
+            self._call(self.token, "answerCallbackQuery", {"callback_query_id": cid, "text": str(text)[:180]})
+        except Exception:
+            pass
+
+    def handle_callback(self, cq):
+        """Bir düğme basışı. Sıra: yetki -> belirteç -> saatlik sınır -> belirteci tüket -> eylem -> sonucu yanıtla."""
+        cid = cq.get("id")
+        if not remote.authorized(cq, self.chat):
+            self._audit("warn", "Telegram: kayıtlı olmayan sohbet / kişiden gelen düğme basışı reddedildi")
+            self._answer(cid, "Bu düğme size ait değil")
+            return "yetkisiz"
+        tok = remote.parse_data(cq.get("data"))
+        entry, why = self.tokens.peek(tok) if tok else (None, "yok")
+        if entry is None:
+            self._answer(cid, "Bu düğmenin süresi dolmuş ya da zaten kullanıldı")
+            return "belirteç " + why
+        if not self.limiter.allow():
+            self._audit("warn", f"Telegram'dan uzaktan eylem reddedildi: saatlik sınır ({remote.LIMIT_MAX}) doldu")
+            self._answer(cid, f"Saatlik uzaktan eylem sınırı ({remote.LIMIT_MAX}) doldu; panelden yapın")
+            return "sınır"
+        self.tokens.take(tok)
+        action, payload = entry["action"], entry["payload"]
+        msg_id = (cq.get("message") or {}).get("message_id")
+        self._answer(cid, "Yapılıyor…")
+        if action in remote.PRE_ANNOUNCE:       # eylem Telegram'ın kendi bağlantısını da kesebilir: önce bildir
+            try:
+                self._send(remote.PRE_ANNOUNCE[action].format(minutes=payload.get("minutes", "?")), reply_to=msg_id)
+            except Exception:
+                pass
+        try:
+            ok, text = self.on_action(action, payload) if self.on_action else (False, "Eylem bağlı değil")
+        except Exception as e:
+            ok, text = False, f"Hata: {e}"
+        self._audit("warn" if ok else "info", f"Telegram'dan uzaktan eylem ({action}): {text}")
+        try:
+            self._send(("✅ " if ok else "⚠️ ") + text, reply_to=msg_id)
+        except Exception:
+            pass          # ör. internet kesildi: sonuç panelde olay olarak görünür
+        return "ok" if ok else "hata"
+
+    def poll_once(self, timeout=25):
+        """Bir getUpdates uzun yoklaması; yalnızca düğme basışlarını işler. -> işlenen sayısı"""
+        allowed = json.dumps(["callback_query"])
+        if self._offset is None:          # açılışta bekleyen eski basışları at (belirteçleri zaten geçersiz)
+            ups = self._call(self.token, "getUpdates",
+                             {"offset": -1, "limit": 1, "timeout": 0, "allowed_updates": allowed}).get("result", [])
+            self._offset = (max(u.get("update_id", 0) for u in ups) + 1) if ups else 0
+            return 0
+        res = self._call(self.token, "getUpdates", {"offset": self._offset, "timeout": timeout, "allowed_updates": allowed},
+                         timeout=timeout + 15).get("result", [])
+        n = 0
+        for u in res:
+            self._offset = max(self._offset, u.get("update_id", 0) + 1)
+            cq = u.get("callback_query")
+            if isinstance(cq, dict):
+                n += 1
+                try:
+                    self.handle_callback(cq)
+                except Exception:
+                    traceback.print_exc()
+        return n
+
+    def _poll_loop(self):
+        was = False
+        while True:
+            if not (self.remote and self.enabled and self.token and self.chat):
+                was = False
+                time.sleep(3)
+                continue
+            if not was:
+                self._offset, was = None, True
+            try:
+                self.poll_once()
+                self.remote_err = ""
+            except Exception as e:
+                self.remote_err = str(e)[:200]
+                time.sleep(15)
+
+    def start(self):
+        super().start()
+        threading.Thread(target=self._poll_loop, daemon=True).start()

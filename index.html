@@ -504,11 +504,12 @@ kbd{font:11px var(--mono);background:var(--panel2);border:1px solid var(--border
 
     <!-- BAŞLANGIÇ -->
     <section class="page" id="p-startup">
-      <div class="subtabs" id="sttabs"><a data-t="st" class="on">Başlangıç öğeleri</a><a data-t="tk">Zamanlanmış görevler</a><a data-t="sv">Servisler</a><a data-t="pg">Yüklü programlar</a></div>
+      <div class="subtabs" id="sttabs"><a data-t="st" class="on">Başlangıç öğeleri</a><a data-t="tk">Zamanlanmış görevler</a><a data-t="sv">Servisler</a><a data-t="pg">Yüklü programlar</a><a data-t="ex">Tarayıcı uzantıları</a></div>
       <div class="toolbar">
         <input type="search" id="stq" placeholder="Ara…">
         <label class="chk" id="stmsl" hidden><input type="checkbox" id="stms"> Microsoft öğelerini de göster</label>
         <label class="chk" id="strunl" hidden><input type="checkbox" id="strun"> Sadece çalışanlar</label>
+        <label class="chk" id="exriskl" hidden><input type="checkbox" id="exrisk"> Yalnızca geniş izinliler</label>
         <label class="chk" id="pgnewl" hidden><input type="checkbox" id="pgnew"> Yalnızca son 7 günde kurulanlar</label>
         <select id="svstart" title="Başlangıç türüne göre süz" hidden><option value="">Başlangıç: tümü</option><option value="automatic">Otomatik</option><option value="manual">El ile</option><option value="disabled">Devre dışı</option></select>
         <span class="muted" id="svadmin" hidden>Servisleri yönetmek için yönetici modu gerekir.</span>
@@ -1859,7 +1860,7 @@ async function loadNet(force){
 }
 
 /* ================= BAŞLANGIÇ ================= */
-const STPARTS={st:"startup",tk:"tasks",sv:"services",pg:"programs"}, STDATA={}, STLOAD={};
+const STPARTS={st:"startup",tk:"tasks",sv:"services",pg:"programs",ex:"extensions"}, STDATA={}, STLOAD={};
 let STT="st", svcBusy=null;
 $$("#sttabs a").forEach(a=>a.onclick=()=>{
   $$("#sttabs a").forEach(x=>x.classList.toggle("on",x===a));
@@ -1892,7 +1893,8 @@ async function toggleStartup(i){ const r=STDATA.startup?.rows?.[i]; if(!r) retur
   if(res.ok){ toast(`${r.name} ${r.enabled?"devre dışı bırakıldı":"etkinleştirildi"}`); loadStartup(true,"startup"); } else toast(res.error,1); }
 window.toggleStartup=toggleStartup;
 function renderStartup(){
-  $("#stmsl").hidden = STT==="st"||STT==="pg";
+  $("#stmsl").hidden = STT==="st"||STT==="pg"||STT==="ex";
+  $("#exriskl").hidden = STT!=="ex";
   $("#pgnewl").hidden = STT!=="pg";
   $("#strunl").hidden = STT!=="sv";
   $("#svstart").hidden = STT!=="sv";
@@ -1917,6 +1919,18 @@ function renderStartup(){
   } else if(STT==="tk"){ const rows=all.filter(r=>(ms||!r.ms)&&(!q||(r.name+r.path+r.run+r.author).toLowerCase().includes(q)));
     n=table($("#sttable"),"tk",[{k:"state",l:"Durum",f:r=>`<span class="tag ${r.state==="Running"?"ok":""}">${esc(r.state)}</span>`},{k:"name",l:"Görev",f:r=>`<b>${esc(r.name)}</b>`},
       {k:"path",l:"Klasör",f:r=>`<span class="muted">${esc(r.path)}</span>`},{k:"trig",l:"Tetikleyici"},{k:"author",l:"Yazar",f:r=>esc(r.author||"")},{k:"run",l:"Çalıştırılan",f:r=>`<span class="mono muted">${esc(r.run)}</span>`,t:r=>r.run}],rows,{sort:"name",desc:false});
+  } else if(STT==="ex"){ const rk=$("#exrisk").checked;
+    const SRC={store:["Mağaza","ok"],nostore:["Mağaza dışı","warn"],manual:["Elle yüklenmiş","bad"],program:["Başka program kurdu","warn"],policy:["Kurum ilkesi",""]};
+    const rows=all.filter(r=>(!rk||r.flags.length)&&(!q||(r.name+r.id+r.browser+r.profile).toLowerCase().includes(q)));
+    n=table($("#sttable"),"ex",[
+      {k:"name",l:"Uzantı",cls:"cap",f:r=>`<b>${esc(r.name)}</b><span class="sub mono" title="${esc(r.id)}">${esc(r.id)}</span>`},
+      {k:"browser",l:"Tarayıcı",f:r=>`${esc(r.browser)} <span class="muted">(${esc(r.profile)})</span>`},
+      {k:"version",l:"Sürüm",f:r=>`<span class="mono muted">${esc(r.version)}</span>`},
+      {k:"enabled",l:"Durum",f:r=>r.enabled?'<span class="tag ok">Etkin</span>':'<span class="tag">Kapalı</span>'},
+      {k:"source",l:"Kaynak",f:r=>{ const s=SRC[r.source]||[r.source,""]; return `<span class="tag ${s[1]}" ${r.path?`title="${esc(r.path)}"`:""}>${esc(s[0])}</span>`; }},
+      {k:"flags",l:"Geniş izinler",s:r=>r.flags.length,f:r=>r.flags.length?r.flags.map(x=>`<span class="tag bad" title="${esc((r.flag_info||{})[x]||"")}">${esc(x)}</span>`).join(" "):'<span class="muted">–</span>'},
+      {k:"_a",l:"",f:r=>r.manage?`<button class="sm" data-exman="${esc(r.key)}" title="Tarayıcının uzantı sayfasının adresini kopyalar; Gözcü uzantı kaldırmaz">Tarayıcıda yönet</button>`:""}],
+      rows,{sort:"flags"});
   } else if(STT==="pg"){ const nw=$("#pgnew").checked, wk=Date.now()/1000-7*86400;
     const rows=all.filter(r=>(!nw||r.installed>=wk)&&(!q||(r.name+r.publisher+r.version+r.location).toLowerCase().includes(q)));
     n=table($("#sttable"),"pg",[
@@ -1950,10 +1964,19 @@ function renderStartup(){
         csv:[{l:"Durum",v:r=>r.status},{l:"Servis adı",v:r=>r.name},{l:"Görünen ad",v:r=>r.display},{l:"Başlangıç",v:r=>SVMODE_TR[svMode(r)]||r.start},{l:"PID",v:r=>r.pid||""},
              {l:"Hesap",v:r=>r.user},{l:"Çalıştırılabilir",v:r=>r.bin},{l:"Açıklama",v:r=>r.desc}]});
   }
-  $("#stcount").textContent = `${n} / ${all.length}` + (STT!=="st"&&STT!=="pg"&&!ms?" (Microsoft dışı)":"");
+  $("#stcount").textContent = `${n} / ${all.length}` + (STT!=="st"&&STT!=="pg"&&STT!=="ex"&&!ms?" (Microsoft dışı)":"");
 }
-$("#pgnew").addEventListener("change",renderStartup);
-$("#sttable").addEventListener("click",async e=>{ const b=e.target.closest("[data-unins]"); if(!b) return; e.stopPropagation();
+$("#pgnew").addEventListener("change",renderStartup); $("#exrisk").addEventListener("change",renderStartup);
+$("#sttable").addEventListener("click",async e=>{ const m=e.target.closest("[data-exman]");
+  if(m){ e.stopPropagation(); const r=(STDATA.extensions?.rows||[]).find(x=>x.key===m.dataset.exman); if(!r) return;
+    try{ await navigator.clipboard.writeText(r.manage); toast(`Adres kopyalandı: ${r.browser} adres çubuğuna yapıştırıp Enter'a basın (${r.manage})`); }
+    catch(_){ await uiConfirm(`${r.browser} adres çubuğuna şunu yapıştırın:
+
+${r.manage}
+
+Uzantıyı kaldırmak ya da kapatmak için o sayfayı kullanın; Gözcü uzantı kaldırmaz.`,{title:"Tarayıcıda yönet",ok:"Tamam",danger:false}); }
+    return; }
+  const b=e.target.closest("[data-unins]"); if(!b) return; e.stopPropagation();
   const r=(STDATA.programs?.rows||[]).find(x=>x.id===b.dataset.unins); if(!r) return;
   const p=await post("/api/programs/uninstall",{id:r.id,dry:true}); if(!p.ok){ toast(p.error,1); return; }
   if(p.settings){ if(!await uiConfirm(`${r.name} yalnızca sizin kullanıcı hesabınıza kurulu.\n\nGözcü yönetici olarak çalışıyor; kullanıcıya özel bir kaldırma komutunu yönetici yetkisiyle çalıştırmak güvenli olmadığı için Windows'un Ayarlar → Uygulamalar sayfası açılacak. Programı oradan kaldırabilirsiniz.`,{title:"Programı kaldır",ok:"Ayarlar'ı aç",danger:false})) return;

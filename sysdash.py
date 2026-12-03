@@ -3036,7 +3036,7 @@ def api_startup(q):
     force = q.get("force", ["0"])[0] == "1"
     part = q.get("part", [""])[0]
     if part:
-        if part not in ("startup", "tasks", "services", "programs"):
+        if part not in ("startup", "tasks", "services", "programs", "extensions"):
             return {"error": "Geçersiz başlangıç sekmesi"}
         rows, err = CACHE[part].get(force)
         return {"rows": rows, "err": err}
@@ -4356,9 +4356,20 @@ import persist     # noqa: E402
 import hostsfile   # noqa: E402
 import certwatch   # noqa: E402
 import programs    # noqa: E402
+import browserext  # noqa: E402
 import logons      # noqa: E402
 import usbwatch    # noqa: E402
 CACHE["programs"] = Cached(programs.installed, 60)
+
+
+def _ext_rows():
+    rows = browserext.collect()
+    for r in rows:
+        r["manage"] = browserext.manage_url(r)
+    return rows
+
+
+CACHE["extensions"] = Cached(_ext_rows, 120)
 LOGONS = logons.LogonWatch()
 
 
@@ -4518,7 +4529,7 @@ def post_program_uninstall(b):
     return {"ok": True, "cmd": cmd}
 PERSIST_FILE = os.path.join(APP_DIR, "persist_snapshot.json")
 PERSIST_SECS = 180
-PWATCH = {"snap": None, "hosts": None, "certs": None, "progs": None}   # son görüntüler
+PWATCH = {"snap": None, "hosts": None, "certs": None, "progs": None, "ext": None}   # son görüntüler
 _hosts_lock = threading.Lock()
 
 
@@ -4573,6 +4584,7 @@ def _persist_watch_loop():
         PWATCH["hosts"] = set(saved["hosts"]) if isinstance(saved.get("hosts"), list) else None
         PWATCH["certs"] = saved.get("certs") if isinstance(saved.get("certs"), dict) else None
         PWATCH["progs"] = saved.get("progs") if isinstance(saved.get("progs"), dict) else None
+        PWATCH["ext"] = saved.get("ext") if isinstance(saved.get("ext"), dict) else None
         closed = True
     except (OSError, ValueError, KeyError, TypeError):
         pass
@@ -4625,12 +4637,25 @@ def _persist_watch_loop():
                     PWATCH["progs"] = cur_p
             except Exception:
                 traceback.print_exc()
+            try:      # tarayıcı uzantıları (Chrome / Edge / Brave); ilk tur sessiz referanstır
+                exts = CACHE["extensions"].get(True)[0] or []
+                cur_e = browserext.snapshot(exts)
+                if PWATCH["ext"] is not None:
+                    alerts, events = browserext.diff(PWATCH["ext"], cur_e, closed)
+                    for key, lvl, msg, name in alerts:
+                        MON.add_alert_cool(key, 300, lvl, msg, name=name)
+                    for lvl, msg in events:
+                        MON.add_event("persist", lvl, msg)
+                if cur_e or PWATCH["ext"] is None:      # boş okuma (tarayıcı kapalı / okunamadı) eski görüntüyü ezmez
+                    PWATCH["ext"] = cur_e
+            except Exception:
+                traceback.print_exc()
             closed = False
             try:
                 tmp = PERSIST_FILE + ".tmp"
                 with open(tmp, "w", encoding="utf-8") as f:
                     json.dump({"t": time.time(), "snap": PWATCH["snap"], "hosts": sorted(PWATCH["hosts"] or []),
-                               "certs": PWATCH["certs"], "progs": PWATCH["progs"]}, f, ensure_ascii=False)
+                               "certs": PWATCH["certs"], "progs": PWATCH["progs"], "ext": PWATCH["ext"]}, f, ensure_ascii=False)
                 os.replace(tmp, PERSIST_FILE)
             except OSError:
                 pass

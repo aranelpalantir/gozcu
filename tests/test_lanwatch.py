@@ -296,3 +296,103 @@ def test_cgnat_port_check_needs_a_local_tailscale_address():
     no_ts = [("Wi-Fi", "192.168.1.5", "255.255.255.0")]
     assert L.port_allowed("100.64.0.1", no_ts, lambda n: "Private") != ""          # ISS'nin CGNAT aralığı: başkasının cihazı
     assert L.port_allowed("100.64.0.1", no_ts + [("Tailscale", "100.101.1.1", "255.192.0.0")], lambda n: "Private") == ""
+
+
+# ---- cihazın ağdaki adı (mDNS / NetBIOS)
+import struct as _st
+
+
+def _mdns_answer(ip, name):
+    q = L.mdns_query(ip)
+    hdr = _st.pack(">HHHHHH", 0, 0x8400, 1, 1, 0, 0)
+    target = b"".join(bytes([len(p)]) + p.encode() for p in name.split(".")) + b"\x00"
+    rr = b"\xc0\x0c" + _st.pack(">HHIH", 12, 1, 120, len(target)) + target     # sorudaki ada sıkıştırma işaretçisi
+    return hdr + q[12:] + rr
+
+
+def _nbns_answer(names):
+    body = bytes([len(names)]) + b"".join(n.ljust(15).encode("latin-1") + bytes([suf]) + _st.pack(">H", fl)
+                                          for n, suf, fl in names) + b"\x00" * 46
+    return (_st.pack(">HHHHHH", 0x4742, 0x8400, 0, 1, 0, 0) + L.NBNS_QUERY[12:12 + 34] +
+            _st.pack(">HHIH", 0x21, 1, 0, len(body)) + body)
+
+
+def test_mdns_query_and_parse():
+    q = L.mdns_query("192.168.1.20")
+    assert b"\x0220\x011\x03168\x03192\x07in-addr\x04arpa\x00" in q and q.endswith(_st.pack(">HH", 12, 1))
+    assert L.parse_mdns(_mdns_answer("192.168.1.20", "Salon-TV.local")) == "Salon-TV"
+    assert L.parse_mdns(L.mdns_query("192.168.1.20")) == ""          # soru, cevap değil
+    assert L.parse_mdns(b"\x00" * 5) == ""
+
+
+def test_nbns_picks_unique_workstation_name():
+    pkt = _nbns_answer([("CALISMA", 0x00, 0x8400), ("MASAUSTU-1", 0x00, 0x0400), ("MASAUSTU-1", 0x20, 0x0400)])
+    assert L.parse_nbns(pkt) == "MASAUSTU-1"                         # grup adı (CALISMA) atlanır
+    assert L.parse_nbns(pkt[:60]) == ""
+
+
+def test_dns_name_rejects_pointer_loop_and_truncation():
+    with pytest.raises(ValueError):
+        L._dns_name(b"\x00" * 12 + b"\xc0\x0c", 12)
+    with pytest.raises(ValueError):
+        L._dns_name(b"\x05ab", 0)
+    assert L.parse_mdns(_st.pack(">HHHHHH", 0, 0x8400, 1, 0, 0, 0) + b"\xc0\x0c") == ""
+
+
+def test_clean_name():
+    assert L.clean_name("yazici\x07.local.") == "yazici"
+    assert L.clean_name("  a   b ") == "a b"
+    assert L.clean_name("x" * 100) == "x" * L.NAME_MAX
+    assert L.clean_name("localhost") == "" and L.clean_name(None) == ""
+
+
+def test_device_name_tries_mdns_then_netbios_and_only_on_lan():
+    asked = []
+
+    def ask(ip, port, payload, timeout):
+        asked.append((ip, port))
+        return _nbns_answer([("NAS", 0x00, 0x0400)]) if port == 137 else b""
+    assert L.device_name("192.168.1.30", ask=ask) == ("NAS", "netbios")
+    assert asked == [("192.168.1.30", 5353), ("192.168.1.30", 137)]
+    asked.clear()
+    assert L.device_name("8.8.8.8", ask=ask) == ("", "") and asked == []
+
+
+def test_inventory_name_cache(tmp_path):
+    t = [1000.0]
+    inv = L.Inventory(str(tmp_path / "lan.json"), clock=lambda: t[0])
+    inv.observe([{"mac": "AA-BB-CC-00-11-22", "ip": "192.168.1.30", "nic": "Wi-Fi"}])
+    assert inv.name_due("AA-BB-CC-00-11-22")
+    inv.set_name("AA-BB-CC-00-11-22", "", "")
+    t[0] += 1800
+    assert not inv.name_due("AA-BB-CC-00-11-22")                     # bulunamadı: 1 saat bekle
+    t[0] += 1900
+    inv.set_name("AA-BB-CC-00-11-22", "NAS", "netbios")
+    inv.set_name("AA-BB-CC-00-11-22", "", "")                       # boş sonuç bilinen adı silmez
+    inv.save()
+    d = L.Inventory(str(tmp_path / "lan.json")).devices["AA-BB-CC-00-11-22"]
+    assert (d["name"], d["name_src"]) == ("NAS", "netbios")
+    t[0] += 3700
+    assert not inv.name_due("AA-BB-CC-00-11-22")                     # bulundu: 6 saat geçerli
+
+
+def test_lan_names_only_on_own_network(tmp_path, monkeypatch):
+    import sysdash
+    inv = L.Inventory(str(tmp_path / "lan.json"))
+    inv.observe([{"mac": "AA-BB-CC-00-11-22", "ip": "192.168.1.30", "nic": "Wi-Fi"},
+                 {"mac": "AA-BB-CC-00-11-33", "ip": "10.0.0.5", "nic": "Otel"}])
+    asked = []
+    monkeypatch.setattr(sysdash, "LANINV", inv)
+    monkeypatch.setattr(sysdash, "_own_macs", lambda: set())
+    monkeypatch.setattr(sysdash, "_net_key", lambda nic, fresh=True: "")
+    monkeypatch.setattr(sysdash.lanwatch, "device_name", lambda ip: asked.append(ip) or ("Salon-TV", "mdns"))
+    nb = [{"mac": "AA-BB-CC-00-11-22", "ip": "192.168.1.30", "nic": "Wi-Fi", "state": "Reachable"},
+          {"mac": "AA-BB-CC-00-11-33", "ip": "10.0.0.5", "nic": "Otel", "state": "Reachable"}]
+    sysdash._lan_names_start(nb, {"Wi-Fi": "Private", "Otel": "Public"})
+    for _ in range(100):
+        if not sysdash._lan_names_busy.is_set():
+            break
+        __import__("time").sleep(0.02)
+    assert asked == ["192.168.1.30"]                                  # Ortak ağdaki cihaza sorgu gitmez
+    assert inv.devices["AA-BB-CC-00-11-22"]["name"] == "Salon-TV"
+    assert "name" not in inv.devices["AA-BB-CC-00-11-33"]

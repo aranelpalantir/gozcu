@@ -4,7 +4,8 @@ internete açılmış portlar, ağ taraması, bir cihazın açık portları ve W
 
 Ne kendiliğinden, ne elle çalışır:
   - kendiliğinden (pasif ya da yalnızca yönlendiriciyle konuşur): ARP tablosunu okuma, envanter, ağ geçidi denetimi,
-    UPnP port listesi (yönlendiriciye sorulur), Wi-Fi şifreleme türü;
+    UPnP port listesi (yönlendiriciye sorulur), Wi-Fi şifreleme türü; ayrıca kendi ağınızdaki (Özel / güvenilen)
+    çevrimiçi cihazlara birkaç saatte bir tek bir mDNS / NetBIOS ad sorgusu;
   - yalnızca kullanıcı düğmeye basınca: alt ağı tarama (her adrese ARP isteği) ve bir cihazın portlarına bakma.
     İkisi de yalnızca özel ağ adreslerinde çalışır ve Windows'un "Ortak" saydığı ağlarda (kafe, otel...) reddedilir.
 İnternetteki adreslere tarama yoktur.
@@ -261,6 +262,28 @@ class Inventory:
         self.save()
         return True
 
+    NAME_TTL, NAME_RETRY = 6 * 3600, 3600       # bulunan ad 6 saatte, bulunamayan 1 saatte bir yeniden sorulur
+
+    def name_due(self, mac, now=None):
+        now = now or self.clock()
+        with self.lock:
+            d = self.devices.get(norm_mac(mac))
+            if d is None:
+                return False
+            if "name_t" not in d:
+                return True
+            return now - d["name_t"] > (self.NAME_TTL if d.get("name") else self.NAME_RETRY)
+
+    def set_name(self, mac, name, src, now=None):
+        """Sorgu sonucu; boş sonuç önceki adı silmez (cihaz o an cevap vermemiş olabilir)."""
+        with self.lock:
+            d = self.devices.get(norm_mac(mac))
+            if d is None:
+                return
+            d["name_t"] = now or self.clock()
+            if name:
+                d["name"], d["name_src"] = clean_name(name), src
+
     def set_trust(self, key, trust):
         """key: "ağ adı|yönlendirici MAC". Aynı adlı başka bir ağ (farklı yönlendirici) bu onayı devralmaz."""
         with self.lock:
@@ -345,6 +368,143 @@ IGD_ST = "urn:schemas-upnp-org:device:InternetGatewayDevice:1"
 WAN_SERVICES = ("urn:schemas-upnp-org:service:WANIPConnection:2", "urn:schemas-upnp-org:service:WANIPConnection:1",
                 "urn:schemas-upnp-org:service:WANPPPConnection:1")
 UPNP_MAX_ENTRIES = 128
+
+
+# ---------------------------------------------------------------------------
+# Cihazın ağdaki adı: mDNS (Apple, Android, yazıcı, Chromecast...) ve NetBIOS (Windows, NAS) - yalnızca o cihaza
+# giden tek bir UDP sorgusu; internete çıkmaz. Ters DNS (modemin DHCP'den bildiği ad) sysdash'teki rdns ile gelir.
+# ---------------------------------------------------------------------------
+NAME_MAX = 63
+
+
+def clean_name(s):
+    """Ağdan gelen adı gösterilebilir yapar: denetim karakterleri, '.local' eki ve boşluk fazlası atılır."""
+    s = "".join(ch for ch in str(s or "") if ch.isprintable()).strip().rstrip(".")
+    if s.lower().endswith(".local"):
+        s = s[:-6]
+    s = " ".join(s.split())[:NAME_MAX]
+    return "" if s.lower() in ("", "localhost", "unknown", "*") else s
+
+
+def _udp_ask(ip, port, payload, timeout, sock_factory=None):
+    """Tek UDP sorgusu; yalnızca sorulan adresten gelen ilk cevabı döndürür (ya da b'')."""
+    s = (sock_factory or (lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)))()
+    try:
+        s.settimeout(timeout)
+        s.sendto(payload, (ip, port))
+        end = time.time() + timeout
+        while time.time() < end:
+            try:
+                data, (src, _) = s.recvfrom(2048)
+            except (socket.timeout, OSError):
+                return b""
+            if src == ip:
+                return data
+    except OSError:
+        pass
+    finally:
+        s.close()
+    return b""
+
+
+def _dns_name(buf, off, depth=0):
+    """DNS adını (sıkıştırma işaretçileri dahil) okur. -> (ad, sonraki konum). Bozuk pakette ValueError."""
+    labels, end = [], None
+    for _ in range(64):                      # işaretçi döngüsüne karşı sınır
+        if off >= len(buf):
+            raise ValueError("kısa paket")
+        n = buf[off]
+        if n == 0:
+            off += 1
+            break
+        if n & 0xC0 == 0xC0:
+            if off + 1 >= len(buf):
+                raise ValueError("kısa paket")
+            if end is None:
+                end = off + 2
+            off = ((n & 0x3F) << 8) | buf[off + 1]
+            continue
+        labels.append(buf[off + 1:off + 1 + n].decode("utf-8", "replace"))
+        off += 1 + n
+    else:
+        raise ValueError("işaretçi döngüsü")
+    return ".".join(labels), (end if end is not None else off)
+
+
+def mdns_query(ip):
+    """'d.c.b.a.in-addr.arpa' PTR sorgusu (cihazın 5353 portuna doğrudan, tek seferlik 'legacy unicast')."""
+    q = b"".join(bytes([len(p)]) + p.encode() for p in reversed(ip.split("."))) + b"\x07in-addr\x04arpa\x00"
+    return struct.pack(">HHHHHH", 0x4D44, 0, 1, 0, 0, 0) + q + struct.pack(">HH", 12, 1)
+
+
+def parse_mdns(data):
+    """mDNS cevabındaki ilk PTR kaydının hedef adı. -> '' ya da ad"""
+    try:
+        if len(data) < 12:
+            return ""
+        _, flags, qd, an, ns, ar = struct.unpack(">HHHHHH", data[:12])
+        if not flags & 0x8000:               # cevap değil
+            return ""
+        off = 12
+        for _ in range(qd):
+            _, off = _dns_name(data, off)
+            off += 4
+        for _ in range(min(an + ns + ar, 50)):
+            _, off = _dns_name(data, off)
+            if off + 10 > len(data):
+                return ""
+            typ, _, _, rdlen = struct.unpack(">HHIH", data[off:off + 10])
+            off += 10
+            if typ == 12:
+                return clean_name(_dns_name(data, off)[0])
+            off += rdlen
+    except (ValueError, struct.error):
+        pass
+    return ""
+
+
+NBNS_QUERY = (struct.pack(">HHHHHH", 0x4742, 0, 1, 0, 0, 0) +
+              b"\x20" + b"CK" + b"AA" * 15 + b"\x00" + struct.pack(">HH", 0x21, 1))   # '*' düğüm durumu (NBSTAT)
+
+
+def parse_nbns(data):
+    """NetBIOS düğüm durumu cevabından bilgisayar adı (grup olmayan, son eki 0x00 olan ilk ad)."""
+    try:
+        if len(data) < 12 or not data[2] & 0x80:
+            return ""
+        _, off = _dns_name(data, 12)
+        if off + 11 > len(data):
+            return ""
+        typ = struct.unpack(">H", data[off:off + 2])[0]
+        if typ != 0x21:
+            return ""
+        off += 10
+        count = data[off]
+        off += 1
+        for i in range(min(count, 40)):
+            e = data[off + 18 * i:off + 18 * i + 18]
+            if len(e) < 18:
+                break
+            group = e[16] & 0x80
+            if e[15] == 0x00 and not group:
+                return clean_name(e[:15].decode("latin-1").rstrip(" \x00"))
+    except (ValueError, struct.error, IndexError):
+        pass
+    return ""
+
+
+def device_name(ip, timeout=1.0, ask=None):
+    """Cihazın kendi bildirdiği ad. -> (ad, kaynak 'mdns'|'netbios') ya da ('', '')"""
+    ask = ask or _udp_ask
+    if not _is_lan(ip):
+        return "", ""
+    n = parse_mdns(ask(ip, 5353, mdns_query(ip), timeout))
+    if n:
+        return n, "mdns"
+    n = parse_nbns(ask(ip, 137, NBNS_QUERY, timeout))
+    if n:
+        return n, "netbios"
+    return "", ""
 
 
 def _is_lan(ip):

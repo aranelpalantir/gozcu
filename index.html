@@ -1619,7 +1619,10 @@ $("#lockgo").onclick=lockCheck; $("#lockpath").addEventListener("keydown",e=>{ i
 /* ---------- yerel ağ: envanter, ağ geçidi, UPnP, tarama, port denetimi ---------- */
 let LAN=null, LANPOLL=null;
 const ipKey = ip => String(ip||"").split(".").map(x=>x.padStart(3,"0")).join(".");
-const devName = d => d.label || d.vendor || (d.random ? "Rastgele MAC'li cihaz (telefon / tablet)" : "Bilinmeyen cihaz");
+const devName = d => d.label || d.name || d.host || d.vendor || (d.random ? "Rastgele MAC'li cihaz (telefon / tablet)" : "Bilinmeyen cihaz");
+const NAME_SRC = {mdns:"mDNS", netbios:"NetBIOS"};
+// Ana addan sonra alt satırda gösterilecek, ana adla aynı olmayan bilgiler (ağdaki adı, DNS adı, üretici)
+const devSub = d => { const main = devName(d); return [d.name, d.host, d.vendor].filter((x, i, a) => x && x !== main && a.indexOf(x) === i); };
 async function loadLan(force){ let r; try{ r=await api("/api/lan"+(force?"?force=1":"")); }catch(e){ return; } if(!r||!r.devices) return; LAN=r; renderLan();
   clearTimeout(LANPOLL); if(LAN.sweep.state==="run"||LAN.oui_dl.state==="run") LANPOLL=setTimeout(loadLan,1500); }
 function renderLan(){ const L=LAN; if(!L) return;
@@ -1633,17 +1636,17 @@ function renderLan(){ const L=LAN; if(!L) return;
   const wifi=(L.wifi||[]).map(w=>`<div class="li"><div style="white-space:normal;min-width:0"><b>Wi-Fi</b> ${esc(w.ssid||w.iface)} <span class="muted">${esc(w.auth)} · ${esc(w.cipher)}</span><div class="${w.level==="ok"?"muted":w.level}" style="font-size:12px">${esc(w.why)}</div></div><span class="tag ${w.level}">${w.level==="ok"?"Güvenli":w.level==="bad"?"Güvensiz":"Zayıf"}</span></div>`).join("");
   $("#langw").innerHTML = (gw||wifi) ? `<div class="list">${gw}${wifi}</div>` : '<div class="muted">Ağ geçidi bulunamadı.</div>';
   const q=$("#lanq").value.toLowerCase(), oo=$("#lanon").checked, uo=$("#lanunk").checked;
-  const rows=L.devices.filter(d=>(!oo||d.online)&&(!uo||!d.known)&&(!q||[d.ip,d.mac,d.vendor,d.label,d.host,(d.ips||[]).join(" ")].join(" ").toLowerCase().includes(q)));
+  const rows=L.devices.filter(d=>(!oo||d.online)&&(!uo||!d.known)&&(!q||[d.ip,d.mac,d.vendor,d.label,d.name,d.host,(d.ips||[]).join(" ")].join(" ").toLowerCase().includes(q)));
   const n=table($("#landevs"),"lan",[
     {k:"online",l:"",s:d=>d.online?1:0,f:d=>`<span class="dot ${d.online?"ok":""}" title="${d.online?"çevrimiçi":"şu an görünmüyor"}"></span>`},
     {k:"name",l:"Cihaz",s:d=>devName(d),cls:"wrap",f:d=>`${d.label?`<b>${esc(d.label)}</b>`:esc(devName(d))}${d.gateway?' <span class="tag info">ağ geçidi</span>':""}${d.known?' <span class="tag ok" title="Bildiğim cihaz olarak işaretlendi">✓</span>':""}`+
-      (d.host||(d.label&&d.vendor)?`<span class="sub">${esc([d.host,d.label?d.vendor:""].filter(Boolean).join(" · "))}</span>`:"")},
+      (devSub(d).length?`<span class="sub">${esc(devSub(d).join(" · "))}</span>`:"")},
     {k:"ip",l:"IP",s:d=>ipKey(d.ip),f:d=>`<span class="mono">${esc(d.ip)}</span>`},
     {k:"mac",l:"MAC",f:d=>`<span class="mono">${esc(d.mac)}</span>${d.random?' <span class="tag" title="Rastgele (özel) MAC: telefonların Wi-Fi gizlilik özelliği; üretici bilinemez">rastgele</span>':""}`},
     {k:"first",l:"İlk görülme",s:d=>d.first,f:d=>`<span class="muted">${dt(d.first)}</span>`},
     {k:"last",l:"Son görülme",s:d=>d.last,f:d=>`<span class="muted">${d.online?"şimdi":dt(d.last)}</span>`}],
     rows,{sort:"online",empty:esc(L.err||"Henüz cihaz görülmedi"),click:d=>openLanDevice(d.mac),
-      csv:[{l:"IP",v:d=>d.ip},{l:"MAC",v:d=>d.mac},{l:"Üretici",v:d=>d.vendor},{l:"Etiket",v:d=>d.label},{l:"Bilinen",v:d=>d.known?"evet":""},{l:"İlk",v:d=>dt(d.first)},{l:"Son",v:d=>dt(d.last)}]});
+      csv:[{l:"IP",v:d=>d.ip},{l:"MAC",v:d=>d.mac},{l:"Üretici",v:d=>d.vendor},{l:"Ağdaki adı",v:d=>d.name},{l:"DNS adı",v:d=>d.host},{l:"Etiket",v:d=>d.label},{l:"Bilinen",v:d=>d.known?"evet":""},{l:"İlk",v:d=>dt(d.first)},{l:"Son",v:d=>dt(d.last)}]});
   $("#lancount").textContent=`${n} cihaz`;
   const sw=L.sweep; $("#lansweep").disabled=sw.state==="run"||!L.nets.length;
   $("#lansweep").title=L.nets.length?`Taranacak: ${L.nets.join(", ")}`:(L.skipped.join("; ")||"Taranabilecek yerel ağ yok");
@@ -1674,7 +1677,7 @@ async function openLanDevice(mac){ const d=(LAN&&LAN.devices.find(x=>x.mac===mac
   $("#drawer").classList.add("on"); $("#dtitle").textContent=devName(d);
   const kv=rows=>`<dl class="kv">${rows.filter(r=>r[1]).map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
   $("#dbody").innerHTML=`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"><span class="tag ${d.online?"ok":""}">${d.online?"Çevrimiçi":"Şu an görünmüyor"}</span>${d.gateway?'<span class="tag info">Ağ geçidi</span>':""}${d.known?'<span class="tag ok">Bildiğim cihaz</span>':'<span class="tag warn">Tanımlanmamış</span>'}${d.random?'<span class="tag">Rastgele MAC</span>':""}</div>`+
-    kv([["Etiket",esc(d.label)],["Üretici",esc(d.vendor||(d.random?"bilinemez (rastgele MAC)":"bilinmiyor"))],["Ağdaki adı",esc(d.host)],["IP",addrLink(d.ip)],["Önceki IP'ler",esc((d.ips||[]).filter(x=>x!==d.ip).join(", "))],
+    kv([["Etiket",esc(d.label)],["Üretici",esc(d.vendor||(d.random?"bilinemez (rastgele MAC)":"bilinmiyor"))],["Ağdaki adı",d.name?`${esc(d.name)} <span class="muted">(${esc(NAME_SRC[d.name_src]||d.name_src||"")})</span>`:""],["DNS adı",esc(d.host)],["IP",addrLink(d.ip)],["Önceki IP'ler",esc((d.ips||[]).filter(x=>x!==d.ip).join(", "))],
         ["MAC",`<span class="mono">${esc(d.mac)}</span>`],["Arayüz",esc(d.nic)],["İlk görülme",dt(d.first)],["Son görülme",d.online?"şimdi":dt(d.last)]])+
     `<div class="sect">Eylemler</div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="sm" id="ld-ports" title="Yaygın ${"portlarda"} TCP bağlantısı dener (yalnızca bu cihaz, birkaç saniye)">Portlarına bak</button>
       <button class="sm" id="ld-label">Etiketle</button><button class="sm" id="ld-known">${d.known?"Bildiğim cihaz değil":"Bildiğim cihaz"}</button><button class="sm" id="ld-forget" title="Listeden siler; yeniden görünürse yeni cihaz uyarısı verilir">Unut</button></div>

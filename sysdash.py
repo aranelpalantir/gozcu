@@ -5515,6 +5515,38 @@ def _new_device_alert(mac, ip):
                   ". Tanıyorsanız Ağ sayfasında “Bildiğim cihaz” olarak işaretleyebilirsiniz.", name="yerel ağ", rip=ip)
 
 
+_lan_names_busy = threading.Event()
+
+
+def _lan_names_start(nb, cats):
+    """Çevrimiçi cihazların ağdaki adını (mDNS / NetBIOS) arka planda sorar. Yalnızca kendi ağınızda (Özel / Etki
+    alanı ya da "Bu benim ağım"): kafe / otel ağındaki cihazlara sorgu gönderilmez."""
+    if _lan_names_busy.is_set():
+        return
+    online = {(lanwatch.norm_mac(x.get("mac")), str(x.get("ip") or ""), x.get("nic") or "")
+              for x in nb or [] if str(x.get("state")) not in ("Stale", "Unreachable")}
+    own = _own_macs()
+    jobs = [(mac, ip) for mac, ip, nic in online
+            if mac and ip and mac not in own and LANINV.name_due(mac)
+            and (cats.get(nic) in lanwatch.OWN_CATS or (_net_key(nic, False) or "") in LANINV.trusted)]
+    if not jobs:
+        return
+    _lan_names_busy.set()
+
+    def run():
+        from concurrent.futures import ThreadPoolExecutor
+        try:
+            with ThreadPoolExecutor(max_workers=8) as ex:
+                for (mac, _), (name, src) in zip(jobs, ex.map(lambda j: lanwatch.device_name(j[1]), jobs)):
+                    LANINV.set_name(mac, name, src)
+            LANINV.save()
+        except Exception:
+            traceback.print_exc()
+        finally:
+            _lan_names_busy.clear()
+    threading.Thread(target=run, daemon=True).start()
+
+
 def _lan_watch():
     n = 0
     last_sig, last_macs = None, None
@@ -5554,6 +5586,7 @@ def _lan_watch():
                     if not (cats.get(nic) in lanwatch.OWN_CATS or (key and key in LANINV.trusted)):
                         continue
                     _new_device_alert(mac, d.get("ip", ""))
+                _lan_names_start(nb, cats)
                 n += 1
                 if new or n % 10 == 0 or not LANINV.seeded:
                     LANINV.seeded = True
@@ -5582,7 +5615,7 @@ def _upnp_check():
         if prev is not None:
             fresh = [m for m in r["mappings"] if lanwatch.mapping_key(m) not in prev]
             for m in fresh[:5]:
-                who = next((d.get("label") or OUI.vendor(d["mac"]) for d in list(LANINV.devices.values())
+                who = next((d.get("label") or d.get("name") or OUI.vendor(d["mac"]) for d in list(LANINV.devices.values())
                             if d.get("ip") == m["client"]), "")
                 MON.add_alert(("upnp", lanwatch.mapping_key(m)), "warn",
                               f'Yönlendiricide internete yeni bir port açıldı (UPnP): {m["proto"]} {m["ext"]} → {m["client"]}:{m["port"]}'
@@ -5630,7 +5663,7 @@ def api_lan(q):
                     "trusted": _trusted(g.get("nic")), "own": cats.get(g.get("nic"), "") in lanwatch.OWN_CATS})
     nets, skipped = lanwatch.sweep_targets(_ifaces(), lambda n: cats.get(n, ""), _trusted)
     with _lan_lock:
-        ups = [dict(m, who=next((x.get("label") or x["vendor"] for x in devs if x.get("ip") == m["client"]), ""))
+        ups = [dict(m, who=next((x.get("label") or x.get("name") or x["vendor"] for x in devs if x.get("ip") == m["client"]), ""))
                for m in (LAN["upnp"] or [])]
         out = {"devices": devs, "err": err, "gateways": gwl, "arp": list(LAN["arp"]), "router": LAN["router"], "upnp": ups,
                "upnp_known": LAN["upnp"] is not None, "upnp_t": LAN["upnp_t"], "upnp_err": LAN["upnp_err"],

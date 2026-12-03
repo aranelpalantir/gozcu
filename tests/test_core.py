@@ -211,3 +211,10 @@ def test_changelog_has_section_for_current_version():
     with open(os.path.join(root, "CHANGELOG.md"), encoding="utf-8") as f:
         lines = f.read().splitlines()
     assert f"## v{sysdash.VERSION}" in lines        # sürüm notları bu başlıktan alınır (build-exe.yml)
+
+
+def test_fwlog_dir_script_creates_folder_and_grants_mpssvc():
+    s = sysdash.fwlog_dir_script(r"C:\Win's\System32\LogFiles\Firewall\pfirewall.log")
+    assert r"$d='C:\Win''s\System32\LogFiles\Firewall'" in s       # tek tırnak kaçışı, dosya değil klasör
+    assert "New-Item -ItemType Directory" in s
+    assert "*S-1-5-80-3088073201-1464728630-1879813800-1107566885-823218052:(OI)(CI)M" in s   # NT SERVICE\MpsSvc

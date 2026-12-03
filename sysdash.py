@@ -658,6 +658,7 @@ class Monitor(threading.Thread):
         self.fwlog_pos = None
         self.fwlog_fields = None
         self.fwlog_status = "henüz okunmadı"
+        self.fwlog_repair_t = 0
         self.fwlog_path = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
                                        "System32", "LogFiles", "Firewall", "pfirewall.log")
         self.stats = Counter()
@@ -1095,12 +1096,33 @@ class Monitor(threading.Thread):
             PROCHIST.add(now, procs.values())
 
     # ---- Windows Guvenlik Duvarı log dosyasi
+    def repair_fwlog_dir(self):
+        """Loglama açık ama klasör silinmişse (yönetici iken, 10 dakikada en fazla bir kez) klasörü geri kurar."""
+        now = time.time()
+        if not ADMIN or now - self.fwlog_repair_t < 600:
+            return
+        self.fwlog_repair_t = now
+        profs, _ = CACHE["fw_profiles"].get()
+        if not any(p.get("logBlocked") == "True" or p.get("logAllowed") == "True" for p in profs or []):
+            return
+        p = self.fwlog_path.replace("'", "''")
+        code, _, err = run_ps(fwlog_dir_script(self.fwlog_path) +
+                              f"Set-NetFirewallProfile -All -LogFileName '{p}'", timeout=60)
+        if code == 0:
+            self.fwlog_pos = None
+            self.add_event("action", "info", "Güvenlik duvarı log klasörü eksikti, yeniden oluşturuldu")
+        else:
+            self.fwlog_status = "log klasörü oluşturulamadı: " + clean_ps_err(err)
+
     def tail_fwlog(self):
         path = self.fwlog_path
         try:
             size = os.path.getsize(path)
         except FileNotFoundError:
             self.fwlog_status = "log dosyası yok (loglama kapalı olabilir)"
+            if not os.path.isdir(os.path.dirname(path)):
+                self.fwlog_status = "log klasörü eksik, Windows log dosyasını oluşturamıyor"
+                self.repair_fwlog_dir()
             return
         except PermissionError:
             self.fwlog_status = "erişim reddedildi (yönetici olarak çalıştırın)"
@@ -4329,11 +4351,26 @@ def post_fw_remove(b):
     return {"ok": True}
 
 
+def fwlog_dir_script(path):
+    """Log klasörü yoksa oluşturup Güvenlik Duvarı hizmetine (NT SERVICE\\MpsSvc) yazma izni veren PowerShell.
+
+    Hizmet klasörü kendisi oluşturamaz; klasör silinmişse loglama 'açık' görünür ama hiç dosya yazılmaz.
+    """
+    d = os.path.dirname(path).replace("'", "''")
+    return (f"$d='{d}'; if(-not (Test-Path -LiteralPath $d)){{ New-Item -ItemType Directory -Path $d -Force | Out-Null }};"
+            " & icacls.exe $d /grant '*S-1-5-80-3088073201-1464728630-1879813800-1107566885-823218052:(OI)(CI)M' | Out-Null;")
+
+
 def post_fw_logging(b):
     need_admin()
     en = "True" if b.get("enable") else "False"
+    pre, logfile = "", ""
+    if b.get("enable"):
+        p = MON.fwlog_path.replace("'", "''")
+        pre, logfile = fwlog_dir_script(MON.fwlog_path), f" -LogFileName '{p}'"
     code, out, err = run_ps(
-        f"Set-NetFirewallProfile -All -LogBlocked {en} -LogAllowed {en} -LogMaxSizeKilobytes 32767", timeout=60)
+        pre + f"Set-NetFirewallProfile -All -LogBlocked {en} -LogAllowed {en} -LogMaxSizeKilobytes 32767{logfile}",
+        timeout=60)
     if code != 0:
         return {"ok": False, "error": clean_ps_err(err)}
     MON.fwlog_pos = None

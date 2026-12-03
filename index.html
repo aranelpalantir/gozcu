@@ -1351,7 +1351,7 @@ async function pollFwLog(){
   const r = await api("/api/fwlog?since="+FWLAST);
   if(r.rows.length){ FWLOG.push(...r.rows); if(FWLOG.length>5000) FWLOG=FWLOG.slice(-5000); FWLAST=r.last; }
   const ok = r.status==="ok";
-  $("#fwlogbanner").innerHTML = ok ? "" : `<div class="banner">⚠ Güvenlik duvarı logu okunamıyor: ${esc(r.status)}. ${ADMIN?'Güvenlik Duvarı sekmesinden loglamayı açın.':'Paneli yönetici olarak başlatın ve loglamayı açın.'}</div>`;
+  $("#fwlogbanner").innerHTML = ok ? "" : `<div class="banner">⚠ Güvenlik duvarı logu okunamıyor: ${esc(r.status)}. ${/klasör/.test(r.status||"")?(ADMIN?'Gözcü klasörü kendisi onarmayı dener; düzelmezse Güvenlik Duvarı sekmesinde loglamayı kapatıp yeniden açın.':'Onarım için paneli yönetici olarak başlatın.'):(ADMIN?'Güvenlik Duvarı sekmesinden loglamayı açın.':'Paneli yönetici olarak başlatın ve loglamayı açın.')}</div>`;
 }
 function renderFwLog(){
   const q=$("#fwq").value.toLowerCase();

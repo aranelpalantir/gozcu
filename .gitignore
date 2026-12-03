@@ -41,3 +41,4 @@ dist/
 # Gelistirme ortami
 .venv/
 .claude/settings.local.json
+decoys.json

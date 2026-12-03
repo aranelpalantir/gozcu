@@ -18,6 +18,7 @@ SPEC = {
     "temp_high": (95, 55, 115),      # °C, 1 dk üzerinde -> yüksek öncelik
     "summary_hour": (-1, -1, 23),    # günlük Telegram özetinin saati (0-23); -1 = özet gönderilmez
     "ransom_suspend": (False, None, None),  # fidye yazılımı şüphesinde sorumlu işlemi otomatik askıya al (varsayılan kapalı)
+    "ransom_decoys": (False, None, None),  # kişisel klasörlere gizli tuzak (yem) dosyalar koy; değişirlerse uyar (varsayılan kapalı)
     "update_check": (False, None, None),   # günde bir GitHub'da yeni sürüm var mı diye bak (varsayılan kapalı)
 }
 

@@ -36,6 +36,9 @@ Country/ASN lookups use an offline database, so lookups never leave your machine
 - **Ransomware early warning:** personal folders are watched with directory change notifications (no file contents are read); a burst of extension
   changes, ransom notes or deleted documents replaced by odd-extension copies raises a high-priority alert naming the likely process. Optional
   auto-suspend (off by default).
+  **Decoy files** (Settings, off by default): two harmless hidden+system documents are placed at the root of each watched folder, sorting first and last
+  (`!!_gozcu-yem-bas.docx`, `zzzz_gozcu-yem-son.xlsx`). If one is modified, renamed or deleted, that alone raises a high-priority alert; merely *reading* them
+  (backup / sync tools) does not. Turning the option off deletes only the decoys Gözcü itself recorded and whose content it still wrote. The auto-suspend rule is unchanged.
 - **Root certificate watch:** a new trusted root CA (the clearest sign of HTTPS interception) raises an alert; Windows' automatic root updates are ignored.
 - **Failed logons** (admin): repeated failed logons, password spraying and Remote Desktop logons from the internet raise alerts.
 - **USB:** a never-seen keyboard raises an alert (BadUSB keystroke injectors); USB drive insert/remove is logged.

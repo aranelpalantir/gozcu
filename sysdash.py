@@ -1285,9 +1285,12 @@ def api_settings(q):
 
 
 def post_settings(b):
+    was_decoys = SETTINGS.get("ransom_decoys")
     ok, err = SETTINGS.update(b if isinstance(b, dict) else {})
     if not ok:
         return {"ok": False, "error": err}
+    if SETTINGS.get("ransom_decoys") != was_decoys:
+        threading.Thread(target=lambda: decoys_apply(bool(SETTINGS.get("ransom_decoys"))), daemon=True).start()
     apply_settings()
     MON.high_since.clear()      # yeni eşikle süre sayımı baştan başlasın
     MON.add_event("action", "info", "Uyarı ayarları güncellendi")
@@ -4940,6 +4943,7 @@ RANSOM = {"det": ransom.Detector(), "watches": [], "last": None}
 # Toplu dosya okuyan / yazan ama sorumlu olamayacak sistem işlemleri (virüs tarayıcı, dizin oluşturucu)
 RANSOM_IGNORE = {"msmpeng.exe", "searchindexer.exe", "searchprotocolhost.exe", "searchfilterhost.exe", "system", "registry",
                  "memory compression", "mpdefendercoreservice.exe", "nissrv.exe"}
+DECOY = ransom.Decoys(os.path.join(APP_DIR, "decoys.json"))
 NO_AUTO_SUSPEND = {"explorer.exe", "svchost.exe", "onedrive.exe", "dropbox.exe", "googledrivefs.exe"}
 
 
@@ -4999,6 +5003,42 @@ def _ransom_check():
     return RANSOM["last"]
 
 
+def _decoy_folders():
+    return [p for _, p in ransom.user_folders()]
+
+
+def _decoy_alert(trip, closed=False):
+    """Yem dosyası tetiklendi: tek başına yüksek öncelikli uyarı. Otomatik askıya alma kuralı DEĞİŞMEZ (yalnızca dosyaları açık tutan
+    ve geçerli imzası olmayan işlem, ransom_suspend açıksa, _ransom_check içinde); yem yalnızca sorumlu işlemin aranmasını ve
+    kanıtı güçlendirir."""
+    p = trip["path"]
+    RANSOM["det"].note_recent(p)
+    sus = _ransom_suspect()
+    who = (f" Olası sorumlu: {sus['name']} (PID {sus['pid']}; {sus['how']})." if sus else " Sorumlu işlem belirlenemedi.")
+    where = os.path.basename(os.path.dirname(p)) or p
+    msg = (f"FİDYE YAZILIMI ŞÜPHESİ: “{where}” klasöründeki Gözcü yem dosyası {trip['reason']}"
+           + (" (Gözcü kapalıyken)" if closed else "") + ". Hiçbir program bu gizli sistem dosyasıyla uğraşmamalı; fidye yazılımı "
+           "klasörleri sırayla şifreler." + who + " Tanımıyorsanız hemen askıya alın ya da sonlandırın ve interneti kesin.")
+    MON.add_alert_cool(("ransom", "decoy", os.path.normcase(p)), 900, "high", msg,
+                       name=(sus or {}).get("name") or "yem dosyası", pid=(sus or {}).get("pid"))
+    MON.add_event("action", "warn", f"Yem dosyası tetiklendi: {p} ({trip['reason']})")
+    RANSOM["last"] = {"t": time.time(), "level": "high", "text": f"yem dosyası {trip['reason']}", "suspect": sus, "suspended": False}
+
+
+def decoys_apply(enable):
+    """Ayar değişince / açılışta: yemleri koy ya da (yalnızca kendi kaydındakileri) kaldır."""
+    try:
+        if enable:
+            laid, errs = DECOY.lay(_decoy_folders())
+            MON.add_event("action", "info", f"Tuzak dosyalar açıldı: {laid} yem dosyası konuldu" + (f", {errs} klasöre yazılamadı" if errs else ""))
+        else:
+            removed, kept = DECOY.remove_all(_decoy_folders())
+            MON.add_event("action", "info", f"Tuzak dosyalar kapatıldı: {removed} yem dosyası silindi"
+                          + (f"; {len(kept)} dosyaya dokunulmadı (içeriği değişmiş)" if kept else ""))
+    except Exception:
+        traceback.print_exc()
+
+
 def _ransom_start():
     det = RANSOM["det"]
     for label, path in ransom.user_folders():
@@ -5006,9 +5046,21 @@ def _ransom_start():
         w.label = label
         w.start()
         RANSOM["watches"].append(w)
+    if SETTINGS.get("ransom_decoys"):          # Gözcü kapalıyken dokunulmuş yemler: bildir, sonra yeniden koy
+        try:
+            for t in DECOY.check():
+                _decoy_alert(t, closed=True)
+        except Exception:
+            traceback.print_exc()
+        decoys_apply(True)
+    elif DECOY.status()["count"]:
+        decoys_apply(False)
     while True:
         try:
             _ransom_check()
+            if SETTINGS.get("ransom_decoys"):
+                for t in DECOY.check():
+                    _decoy_alert(t)
         except Exception:
             traceback.print_exc()
         time.sleep(3)
@@ -5017,7 +5069,8 @@ def _ransom_start():
 def ransom_status():
     ws = RANSOM["watches"]
     return {"folders": [{"label": getattr(w, "label", ""), "path": w.path, "status": w.status, "overflows": w.overflows} for w in ws],
-            "suspend": SETTINGS.get("ransom_suspend"), "last": RANSOM["last"]}
+            "suspend": SETTINGS.get("ransom_suspend"), "last": RANSOM["last"],
+            "decoys": SETTINGS.get("ransom_decoys"), "decoy_files": DECOY.status()}
 
 
 # ---- Silinemeyen dosyalar: kilitleyen programlar ve güvenli silme

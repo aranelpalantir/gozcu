@@ -11,10 +11,19 @@ Windows'un klasör değişikliği bildirimiyle (ReadDirectoryChangesW) izlenir. 
 
 Klasör bildirimleri işlemi söylemez; sorumlu işlem, değişen dosyaları o an tutan programlardan (Restart Manager) ya da
 en çok disk kullanan programdan tahmin edilir (sysdash.py). İsteğe bağlı otomatik askıya alma varsayılan olarak kapalıdır.
+
+Tuzak (yem) dosyalar (Ayarlar'dan açılırsa; varsayılan kapalı): izlenen her kişisel klasörün köküne, gizli + sistem öznitelikli ve
+adı sıralamada başa / sona düşen birer zararsız belge konur. Hiçbir kullanıcı bunlarla uğraşmaz; fidye yazılımı ise klasörü
+adıyla sırayla gezip hepsini şifreler. Yem değiştirilirse, yeniden adlandırılırsa ya da silinirse tek başına yüksek öncelikli uyarıdır.
+Yemlerin okunması (yedekleme / eşitleme programları) hiçbir olay üretmez: yalnızca içerik ya da ad / varlık değişimi izlenir.
+Gözcü yalnızca kendi kaydındaki, içeriği hâlâ kendi yazdığı dosyaları siler.
 """
 import ctypes
+import hashlib
+import json
 import os
 import re
+import secrets
 import threading
 import time
 import winreg
@@ -183,6 +192,11 @@ class Detector:
                         "text": "Kişisel klasörlerde tek tek izlenemeyecek kadar hızlı ve çok sayıda dosya değişiyor"}
         return None
 
+    def note_recent(self, path):
+        """Sorumlu işlemi aramak için bir yolu (ör. tetiklenen yem dosyası) son değişenlere ekler."""
+        with self.lock:
+            self.recent.append(path)
+
     def recent_paths(self, n=20):
         with self.lock:
             return [p for p in list(self.recent)[-n:] if os.path.exists(p)]
@@ -302,3 +316,165 @@ class FolderWatch(threading.Thread):
         self.stop_flag = True
         if self.handle:
             ctypes.windll.kernel32.CancelIoEx(W.HANDLE(self.handle), None)
+
+
+# ---- Tuzak (yem) dosyalar
+DECOY_NAMES = ("!!_gozcu-yem-bas.docx", "zzzz_gozcu-yem-son.xlsx")      # klasör sıralamasında başa ve sona düşer
+DECOY_MARK = "GOZCU-YEM-DOSYASI v1"
+_DECOY_NAME_RE = re.compile(r"^(?:!!_gozcu-yem-bas\.docx|zzzz_gozcu-yem-son\.xlsx)$", re.I)
+FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM = 0x80, 0x2, 0x4
+
+
+def decoy_content(token):
+    """Zararsız düz metin; içinde Gözcü'ye ait olduğunu söyleyen satır ve bu dosyaya özel rastgele bir belirteç bulunur."""
+    return (f"{DECOY_MARK}\r\n"
+            "Bu dosya Gozcu tarafindan fidye yazilimi tespiti icin birakilmis zararsiz bir yemdir (gizli sistem dosyasi).\r\n"
+            "Silmeyin ya da degistirmeyin: bu dosyaya dokunulursa Gozcu uyari verir. Gozcu ayarlarindan kapatinca kendisi siler.\r\n"
+            f"{token}\r\n").encode("utf-8")
+
+
+def is_decoy_name(path):
+    return bool(_DECOY_NAME_RE.match(os.path.basename(str(path))))
+
+
+def _set_attrs(path, attrs):
+    ctypes.windll.kernel32.SetFileAttributesW(str(path), attrs)
+
+
+def _sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def _read_if_small(path):
+    try:
+        if os.path.getsize(path) > 4096:
+            return None
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+class Decoys:
+    """Yem dosyaların kaydı (APP_DIR/decoys.json) ve kontrolü. Dosya sistemi dışında hiçbir şeye dokunmaz;
+    öznitelik ayarı (set_attrs) testlerde değiştirilebilir."""
+
+    def __init__(self, store_path, set_attrs=_set_attrs, clock=time.time):
+        self.store, self.set_attrs, self.clock = store_path, set_attrs, clock
+        self.lock = threading.Lock()
+        self.recs = {}            # normcase(yol) -> {"path","sha","size","mtime","t","tripped"}
+        self.load()
+
+    # ---- kayıt
+    def load(self):
+        try:
+            with open(self.store, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            recs = d.get("files") if isinstance(d, dict) else None
+            self.recs = {os.path.normcase(r["path"]): r for r in recs if isinstance(r, dict) and isinstance(r.get("path"), str)
+                         and isinstance(r.get("sha"), str)} if isinstance(recs, list) else {}
+        except (OSError, ValueError, KeyError, TypeError):
+            self.recs = {}
+
+    def save(self):
+        tmp = self.store + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"files": list(self.recs.values())}, f, ensure_ascii=False)
+            os.replace(tmp, self.store)
+        except OSError:
+            pass
+
+    # ---- kurma / kaldırma
+    def _ours(self, rec, folders):
+        """Kaydın gerçekten Gözcü'nün yem dosyası olduğunu doğrular: ad kalıbı, izlenen klasörün kökü, içerik işareti ve karma.
+        (Kayıt dosyası bozulmuş / elle değiştirilmiş olabilir; Gözcü bu kayıtla başka bir dosyayı silmemeli.)"""
+        p = rec["path"]
+        if not is_decoy_name(p) or os.path.normcase(os.path.dirname(p)) not in {os.path.normcase(f) for f in folders}:
+            return False
+        data = _read_if_small(p)
+        return data is not None and data.startswith(DECOY_MARK.encode()) and _sha(data) == rec["sha"]
+
+    def lay(self, folders):
+        """Her klasörün köküne eksik yemleri koyar. -> (konan, hata)"""
+        laid = errors = 0
+        with self.lock:
+            for folder in folders:
+                for name in DECOY_NAMES:
+                    p = os.path.join(folder, name)
+                    key = os.path.normcase(p)
+                    rec = self.recs.get(key)
+                    if rec and not rec.get("tripped") and os.path.exists(p):
+                        continue
+                    if os.path.exists(p):
+                        if rec and self._ours(rec, [folder]):      # tetiklenmiş ama içeriği hâlâ bizimki: yeniden silahlan
+                            rec.pop("tripped", None)
+                        continue                                    # başka birinin aynı adlı dosyası: dokunma
+                    data = decoy_content(secrets.token_hex(16))
+                    try:
+                        with open(p, "xb") as f:
+                            f.write(data)
+                        self.set_attrs(p, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)
+                        st = os.stat(p)
+                    except OSError:
+                        errors += 1
+                        continue
+                    self.recs[key] = {"path": p, "sha": _sha(data), "size": st.st_size, "mtime": st.st_mtime_ns, "t": self.clock()}
+                    laid += 1
+            self.save()
+        return laid, errors
+
+    def remove_all(self, folders):
+        """Yalnızca kendi kaydındaki ve içeriği hâlâ kendi yazdığı yemleri siler. -> (silinen, bırakılan yollar)"""
+        removed, kept = 0, []
+        with self.lock:
+            for key, rec in list(self.recs.items()):
+                p = rec["path"]
+                if not os.path.exists(p):
+                    del self.recs[key]
+                    continue
+                if self._ours(rec, folders):
+                    try:
+                        self.set_attrs(p, FILE_ATTRIBUTE_NORMAL)
+                        os.remove(p)
+                        removed += 1
+                        del self.recs[key]
+                    except OSError:
+                        kept.append(p)
+                else:
+                    kept.append(p)          # içeriği değişmiş ya da klasör artık izlenmiyor: Gözcü'nün sayılmaz, dokunulmaz
+                    del self.recs[key]
+            self.save()
+        return removed, kept
+
+    # ---- kontrol
+    def check(self):
+        """Yemleri denetler. Yalnızca YAZMA / ad değişimi / silme fark edilir (okuma iz bırakmaz). Daha önce bildirilmemiş
+        tetiklenmeleri döndürür: [{"path","reason"}]."""
+        out = []
+        with self.lock:
+            for rec in self.recs.values():
+                if rec.get("tripped"):
+                    continue
+                p = rec["path"]
+                try:
+                    st = os.stat(p)
+                except OSError:
+                    reason = "silindi ya da yeniden adlandırıldı"
+                else:
+                    if (st.st_size, st.st_mtime_ns) == (rec.get("size"), rec.get("mtime")):
+                        continue
+                    data = _read_if_small(p)
+                    if data is not None and _sha(data) == rec["sha"]:
+                        rec["size"], rec["mtime"] = st.st_size, st.st_mtime_ns      # yalnızca zaman damgası dokunuldu: içerik aynı
+                        continue
+                    reason = "içeriği değiştirildi"
+                rec["tripped"] = {"reason": reason, "t": self.clock()}
+                out.append({"path": p, "reason": reason})
+            if out:
+                self.save()
+        return out
+
+    def status(self):
+        with self.lock:
+            return {"count": len(self.recs), "tripped": sum(1 for r in self.recs.values() if r.get("tripped"))}

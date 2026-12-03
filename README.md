@@ -80,6 +80,14 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
   bırakılması ya da belgeler silinirken tanımadık uzantılı kopyaların oluşması yüksek öncelikli uyarı üretir; toplu değişiklik uyarı üretir.
   Olası sorumlu işlem (dosyaları tutan ya da en çok disk kullanan) uyarıda gösterilir. Ayarlar'dan isteğe bağlı otomatik askıya alma açılabilir
   (varsayılan kapalı; Dosya Gezgini, svchost ve eşitleme programları hiçbir zaman otomatik askıya alınmaz).
+  **Tuzak (yem) dosyalar** (Ayarlar'dan açılır; varsayılan kapalı): izlenen her kişisel klasörün köküne gizli + sistem öznitelikli iki zararsız belge
+  konur (`!!_gozcu-yem-bas.docx` sıralamada en başa, `zzzz_gozcu-yem-son.xlsx` en sona düşer; içlerinde Gözcü'ye ait olduğunu söyleyen düz metin
+  vardır). Hiçbir kullanıcı bunlarla uğraşmaz, klasörleri adıyla sırayla gezen fidye yazılımı ise onları da şifreler: biri **değiştirilirse,
+  yeniden adlandırılırsa ya da silinirse** tek başına yüksek öncelikli uyarı üretilir (Gözcü kapalıyken olanlar da açılışta bildirilir). Yemlerin
+  *okunması* (yedekleme / eşitleme programları kopyalayabilir) uyarı üretmez; yalnızca içerik karması, ad ya da varlık değişimi izlenir. Yemler
+  kayıt dosyasında (`decoys.json`) tutulur; kapatınca Gözcü **yalnızca kendi kaydındaki, adı kalıba uyan, izlenen klasörün kökündeki ve içeriği hâlâ
+  kendi yazdığı** dosyaları siler. Otomatik askıya alma kuralı değişmez (yalnızca dosyaları açık tutan ve geçerli imzası olmayan işlem askıya
+  alınır); yem yalnızca uyarıyı ve sorumlu işlem aramasını güçlendirir.
 - **Güvenilir kök sertifika izleme:** bilgisayarın güvendiği kök sertifikalara yeni bir tane eklenirse uyarı (şifreli trafiğin araya girilerek
   okunmasının en net belirtisi). Kullanıcı deposuna eklenen kök yüksek önceliklidir; bilinen ürünler (Fiddler, Burp, kurum trafik denetimi,
   antivirüs web koruması, Superfish…) adıyla belirtilir. Windows'un kendiliğinden indirdiği kökler izlenmez.
@@ -200,7 +208,7 @@ Panel normal kullanıcıyla da çalışır; sol alttaki **“Yönetici olarak ye
 
 ## Yerel veri dosyaları (depoya girmez)
 
-`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json`, `thermal.jsonl`, `thermal_state.json`, `reshist.jsonl`, `prochist.jsonl`, `settings.json`, `persist_snapshot.json`, `harden_undo.json`, `pin.json`, `summary_state.json`, `lan_devices.json`, `usb_devices.json`, `gozcu.log` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
+`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json`, `thermal.jsonl`, `thermal_state.json`, `reshist.jsonl`, `prochist.jsonl`, `settings.json`, `persist_snapshot.json`, `harden_undo.json`, `decoys.json`, `pin.json`, `summary_state.json`, `lan_devices.json`, `usb_devices.json`, `gozcu.log` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
 Hepsi yalnızca bu bilgisayarda durur. İndirdiğiniz IP veritabanları için `geodata/README.md`'ye bakın.
 
 ## Geliştirme ve testler

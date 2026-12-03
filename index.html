@@ -687,10 +687,11 @@ $("#setbtn").onclick = async()=>{
     text:"Otomatik uyarıların eşikleri. Değerler bu bilgisayarda (settings.json) saklanır ve hemen geçerli olur.",
     html:`<div style="display:grid;grid-template-columns:1fr 1fr;gap:0 14px">`+F.map(([k,l])=>`<label class="mdl-lb">${esc(l)}<input class="mdl-in" data-k="${k}" type="number" min="${sp[k].min}" max="${sp[k].max}" value="${esc(v[k])}" title="Varsayılan ${sp[k].default} · ${sp[k].min}–${sp[k].max}"></label>`).join("")+`</div>`+
       `<label class="mdl-cb-row"><input type="checkbox" class="mdl-in" data-k="ransom_suspend" ${v.ransom_suspend?"checked":""}><span><b>Fidye yazılımı şüphesinde sorumlu işlemi otomatik askıya al.</b> <span class="muted">Yalnızca yüksek öncelikli şüphede ve sorumlu işlem belirlenebildiyse. Yanlışlıkla askıya alınan bir programı işlem ayrıntısından devam ettirebilirsiniz.</span></span></label>`+
+      `<label class="mdl-cb-row"><input type="checkbox" class="mdl-in" data-k="ransom_decoys" ${v.ransom_decoys?"checked":""}><span><b>Tuzak (yem) dosyalar koy.</b> <span class="muted">İzlenen her kişisel klasörün köküne gizli + sistem öznitelikli iki zararsız belge (<span class="mono">!!_gozcu-yem-bas.docx</span>, <span class="mono">zzzz_gozcu-yem-son.xlsx</span>) bırakılır. Biri değiştirilir, yeniden adlandırılır ya da silinirse yüksek öncelikli uyarı verilir (fidye yazılımı klasörü adıyla sırayla gezer). Kapatınca Gözcü yalnızca kendi koyduğu, içeriği değişmemiş yemleri siler. Yedekleme programlarının bu dosyaları kopyalaması uyarı üretmez.</span></span></label>`+
       (EXE?`<div class="mdl-lb" style="margin-top:16px">Yeni sürüm denetimi — açıksa günde bir kez GitHub'a bakılır; hiçbir şey kendiliğinden indirilmez.</div>`:""),
     choices:EXE?[{label:"Kapalı (yalnızca elle)",value:"off"},{label:"Günde bir denetle",value:"on"}]:null,choice:v.update_check?"on":"off"});
   if(r===null) return;
-  const body=EXE?{update_check:r.choice==="on"}:{}; body.ransom_suspend=!!r.ransom_suspend; F.forEach(([k])=>{ if(String(r[k]).trim()!=="") body[k]=+r[k]; });
+  const body=EXE?{update_check:r.choice==="on"}:{}; body.ransom_suspend=!!r.ransom_suspend; body.ransom_decoys=!!r.ransom_decoys; F.forEach(([k])=>{ if(String(r[k]).trim()!=="") body[k]=+r[k]; });
   const x=await post("/api/settings",body);
   if(!x.ok){ toast(x.error||"Kaydedilemedi",1); return; }
   const fixed=F.filter(([k])=>body[k]!=null && +x.values[k]!==+body[k]).map(([k,l])=>`${l.split(" (")[0]}: ${x.values[k]}`);

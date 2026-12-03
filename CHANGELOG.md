@@ -2,9 +2,9 @@
 
 Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürüm sayfasındaki notlar bu dosyadaki ilgili bölümden alınır.
 
-## Sonraki sürüm
+## v0.7.0
 
-Kapsamlı bir kod incelemesinin sonuçları: yeni özellik yok, güvenlik sertleştirmeleri, daha az yanlış alarm ve belirgin biçimde daha düşük CPU kullanımı.
+Yedi yeni özellik ve kapsamlı bir kod incelemesinin sonuçları: güvenlik sertleştirmeleri, daha az yanlış alarm ve belirgin biçimde daha düşük CPU kullanımı.
 
 ### Yeni
 

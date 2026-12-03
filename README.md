@@ -11,7 +11,7 @@ Sunucu yalnızca `127.0.0.1` üzerinde çalışır ve varsayılan olarak hiçbir
 ya da başlattığınız şeyler çıkar: **Telegram bildirimleri** (yalnızca kendi botunuza gider), **güncelleme denetimi** (GitHub'ın herkese açık
 sürüm listesi okunur; varsayılan kapalı), **IP veritabanını indir** ve **üretici listesini indir** düğmeleri (db-ip.com, ieee.org) ve **adres inceleme**deki çevrimiçi sorgular (yalnızca bastığınız sorgu) ve **güncel olmayan program denetimi** (`winget`, yalnızca “Güncellemeleri denetle”ye bastığınızda). Çevrimdışı IP veritabanı kullanır; sorgular internete çıkmaz.
 
-> **Durum: beta (v0.6.x).** Yönetici gerektiren bazı özellikler (ülke engelleme, açılışta başlatma, yedekten geri yükleme) sınırlı test edildi.
+> **Durum: beta (v0.7.x).** Yönetici gerektiren bazı özellikler (ülke engelleme, açılışta başlatma, yedekten geri yükleme) sınırlı test edildi.
 > Hata ya da güvenlik açığı bildirmek için bkz. [SECURITY.md](SECURITY.md).
 
 > **Uyarı:** Panel güvenlik duvarı kuralları ekler/siler, interneti kesebilir ve işlem sonlandırabilir. Yalnızca kendi bilgisayarınızda,

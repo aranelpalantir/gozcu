@@ -9,6 +9,7 @@ Kapsamlı bir kod incelemesinin sonuçları: yeni özellik yok, güvenlik sertle
 ### Yeni
 
 - **Tek tıkla sertleştirme** (Güvenlik Kontrolü): güvenlik duvarı profili kapalıysa, güvenlik duvarı günlüğü kapalıysa, SMBv1 açıksa, Uzak Masaüstü açık ve NLA kapalıysa ya da sistem proxy'si tanımlıysa maddenin yanında **Düzelt** düğmesi çıkar. Düğme yönetici ister, onay penceresinde tam olarak neyin değişeceğini yazar, olay günlüğüne kaydeder ve önceki değeri saklar; **Geri al** ile eski hale dönülür. Otomatik düzeltilemeyen maddelerde düğme yoktur.
+- **Güncel olmayan programlar** (Başlangıç & Servisler → Yüklü programlar): *Güncellemeleri denetle* düğmesi Windows'un paket yöneticisi `winget`'i çalıştırıp güncellemesi bekleyen programları listeler; program başına *Güncelle* onaydan sonra `winget upgrade --id <kimlik> --exact` çalıştırır. Denetim yalnızca düğmeye basınca çalışır (winget internete çıkar). winget yoksa özellik bunu söyler. Gözcü yönetici olarak çalışırken kullanıcının yazabildiği bir klasördeki winget yükseltilmiş çalıştırılmaz; komut gösterilir.
 
 ### Güvenlik
 

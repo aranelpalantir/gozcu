@@ -9,7 +9,7 @@
 Bilgisayarda o an ne olup bittiğini (işlemler, ağ trafiği, DNS, güvenlik duvarı) tek ekranda gösteren yerel bir Windows paneli.
 Sunucu yalnızca `127.0.0.1` üzerinde çalışır ve varsayılan olarak hiçbir veri dışarı gönderilmez. İnternete yalnızca sizin açtığınız
 ya da başlattığınız şeyler çıkar: **Telegram bildirimleri** (yalnızca kendi botunuza gider), **güncelleme denetimi** (GitHub'ın herkese açık
-sürüm listesi okunur; varsayılan kapalı), **IP veritabanını indir** ve **üretici listesini indir** düğmeleri (db-ip.com, ieee.org) ve **adres inceleme**deki çevrimiçi sorgular (yalnızca bastığınız sorgu). Çevrimdışı IP veritabanı kullanır; sorgular internete çıkmaz.
+sürüm listesi okunur; varsayılan kapalı), **IP veritabanını indir** ve **üretici listesini indir** düğmeleri (db-ip.com, ieee.org) ve **adres inceleme**deki çevrimiçi sorgular (yalnızca bastığınız sorgu) ve **güncel olmayan program denetimi** (`winget`, yalnızca “Güncellemeleri denetle”ye bastığınızda). Çevrimdışı IP veritabanı kullanır; sorgular internete çıkmaz.
 
 > **Durum: beta (v0.6.x).** Yönetici gerektiren bazı özellikler (ülke engelleme, açılışta başlatma, yedekten geri yükleme) sınırlı test edildi.
 > Hata ya da güvenlik açığı bildirmek için bkz. [SECURITY.md](SECURITY.md).
@@ -54,6 +54,7 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
 
 ## Ek özellikler
 
+- **Güncel olmayan programlar** (Başlangıç & Servisler → Yüklü programlar): *Güncellemeleri denetle* Windows'un kendi paket yöneticisi `winget`'in `upgrade` çıktısını okuyup güncellemesi bekleyen programları (kimlik, sürüm, yeni sürüm) listeler. Denetim yalnızca düğmeye basınca çalışır; winget bu sırada internete çıkar. Program başına *Güncelle* onay penceresinde tam komutu (`winget upgrade --id <kimlik> --exact`) gösterir; kimlik winget'in kendi çıktısından alınır, biçimi doğrulanır ve yalnızca son denetimde listelenmiş paketler güncellenebilir. winget kurulu değilse kart bunu söyler. **Güvenlik:** winget kullanıcı başına kurulur ve kullanıcının yazabildiği bir yoldadır; Gözcü yönetici olarak çalışırken böyle bir dosyayı yükseltilmiş çalıştırmak yetki yükselmesi olurdu. Bu yüzden yöneticiyken yalnızca yazılabilir olmayan bir kopya (Program Files\WindowsApps altındaki paket) kullanılır; bulunamazsa hiçbir şey çalıştırılmaz, komut gösterilir ve kendi terminalinizde çalıştırmanız istenir.
 - **Tek tıkla sertleştirme** (Güvenlik Kontrolü): yalnızca güvenle ve geri alınabilir biçimde düzeltilebilen maddelerde **Düzelt** düğmesi vardır: kapalı güvenlik duvarı profilleri, kapalı güvenlik duvarı günlüğü, açık SMBv1, NLA'sız Uzak Masaüstü ve tanımlı sistem proxy'si. Her düzeltme yönetici ister, onay penceresinde tam olarak neyin değişeceğini söyler, olay günlüğüne yazılır ve değişiklikten önceki değer `harden_undo.json`'a kaydedilir; **Geri al** düğmesi o değeri geri yazar. Diğer maddeler (antivirüs, UAC, hesaplar, paylaşımlar…) bilerek otomatik düzeltilmez. Proxy ayarı oturum açmış kullanıcıya aittir.
 - **Komut paleti (`Ctrl+K`)**: sayfalara git, işlem ara (ad / PID / yol) ve aç, IP yazıp engelle, hızlı eylemler çalıştır. `/` sayfadaki arama kutusuna odaklanır, `Alt+1…0` sayfalar arasında geçer.
 - **Açık / koyu tema** (üst çubuktaki ☀/☾) ve **masaüstü + sesli bildirim** (yeni uyarılarda; yüksek öncelikte ses çalar).

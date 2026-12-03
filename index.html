@@ -515,6 +515,7 @@ kbd{font:11px var(--mono);background:var(--panel2);border:1px solid var(--border
         <span class="grow"></span><span class="count" id="stcount"></span>
         <button class="sm" id="streload">Yenile</button>
       </div>
+      <div class="card" id="wgcard" hidden style="margin-bottom:10px"></div>
       <div class="tw" id="sttable"></div>
     </section>
 
@@ -1959,6 +1960,41 @@ $("#sttable").addEventListener("click",async e=>{ const b=e.target.closest("[dat
     await post("/api/programs/uninstall",{id:r.id}); toast("Windows Ayarlar açıldı"); return; }
   if(!await uiConfirm(`${r.name} ${r.version} kaldırılsın mı?\n\nProgramın kendi kaldırıcısı başlatılacak; onun pencerelerini izleyin. Çalıştırılacak komut (kayıt defterinden):\n${p.cmd}`,{title:"Programı kaldır",ok:"Kaldırıcıyı başlat",danger:true})) return;
   const x=await post("/api/programs/uninstall",{id:r.id}); x.ok?toast("Kaldırıcı başlatıldı; bitince listeyi yenileyin"):toast(x.error,1); });
+
+/* ---------- güncel olmayan programlar (winget) ---------- */
+let WG=null, WGT=0;
+async function loadWinget(){
+  try{ WG=await api("/api/winget"); }catch(e){ return; }
+  renderWinget();
+  clearTimeout(WGT);
+  if(WG.running||Object.values(WG.up||{}).some(u=>u.state==="run")) WGT=setTimeout(()=>{ if(STT==="pg") loadWinget(); },2500);
+}
+function renderWinget(){
+  const el=$("#wgcard"); if(!el) return;
+  el.hidden = STT!=="pg"||!WG; if(el.hidden) return;
+  if(!WG.available){
+    el.innerHTML = WG.reason==="güvensiz"
+      ? `<b>Güncel olmayan programlar</b><div class="muted" style="margin-top:4px">Gözcü yönetici olarak çalışıyor ve winget yalnızca sizin yazabildiğiniz bir klasörde kurulu; yükseltilmiş çalıştırmak güvenli olmadığı için burada çalıştırılmıyor. Kendi terminalinizde çalıştırın: <span class="mono">${esc(WG.manual)}</span></div>`
+      : `<span class="muted">winget (Windows Paket Yöneticisi) bu bilgisayarda bulunamadı; güncel olmayan program denetimi kullanılamıyor.</span>`;
+    return; }
+  const up=WG.up||{};
+  const head=`<div class="row" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>Güncel olmayan programlar</b>
+    <button class="sm" id="wgcheck" ${WG.running?"disabled":""}>${WG.running?"Denetleniyor…":"Güncellemeleri denetle"}</button>
+    <span class="muted" style="font-size:12px">${WG.checked?"Son denetim: "+dt(WG.checked):"Denetim yalnızca bastığınızda çalışır; winget internete çıkar."}</span></div>`;
+  const err=WG.error?`<div class="warn" style="margin-top:6px">${esc(WG.error)}</div>`:"";
+  let body="";
+  if(WG.checked&&!WG.running&&!WG.error) body = WG.rows.length ? `<div class="tw short" style="margin-top:8px"><table><thead><tr><th>Program</th><th>Kimlik</th><th>Sürüm</th><th>Yeni sürüm</th><th></th></tr></thead><tbody>${WG.rows.map(r=>{ const u=up[r.id];
+      return `<tr><td><b>${esc(r.name)}</b></td><td class="mono muted">${esc(r.id)}</td><td class="mono muted">${esc(r.version)}</td><td class="mono">${esc(r.available)}</td><td>${u?`<span class="${u.state==="err"?"warn":"muted"}">${esc(u.msg)}</span>`:`<button class="sm" data-wgup="${esc(r.id)}" data-wgn="${esc(r.name)}" data-wgv="${esc(r.available)}">Güncelle</button>`}</td></tr>`; }).join("")}</tbody></table></div>`
+    : `<div class="ok" style="margin-top:6px">Bekleyen güncelleme yok ✓</div>`;
+  el.innerHTML=head+err+body;
+}
+$("#wgcard").addEventListener("click",async e=>{
+  if(e.target.closest("#wgcheck")){ if(!await uiConfirm("winget çalıştırılıp güncellemesi bekleyen programlar sorgulanacak. Bu işlem internete çıkar (Microsoft'un paket kaynağına) ve birkaç dakika sürebilir.",{title:"Güncellemeleri denetle",ok:"Denetle",danger:false})) return;
+    const r=await post("/api/winget/check"); if(!r.ok) toast(r.error,1); loadWinget(); return; }
+  const b=e.target.closest("[data-wgup]"); if(!b) return;
+  const id=b.dataset.wgup;
+  if(!await uiConfirm(`${b.dataset.wgn} ${b.dataset.wgv} sürümüne güncellensin mi?\n\nÇalıştırılacak komut:\nwinget upgrade --id ${id} --exact\n\nProgram internetten indirilip kurulur; açıksa kapatmanız gerekebilir.`,{title:"Programı güncelle",ok:"Güncelle",danger:false})) return;
+  const r=await post("/api/winget/upgrade",{id}); if(!r.ok) toast(r.error,1); loadWinget(); });
 const SVMODES=[["automatic","Otomatik"],["delayed","Otomatik (gecikmeli)"],["manual","El ile"],["disabled","Devre dışı"]], SVMODE_TR=Object.fromEntries(SVMODES);
 const svMode=r=>r.start==="automatic"&&r.delayed?"delayed":r.start;
 const SVACT_TR={start:"başlatılsın",stop:"durdurulsun",restart:"yeniden başlatılsın"};

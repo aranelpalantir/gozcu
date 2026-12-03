@@ -7,7 +7,7 @@
 Gözcü ("watchman" in Turkish; formerly *SysDash*) is a local Windows dashboard that shows what is happening on your machine at a glance:
 processes, network connections, per-process traffic, DNS queries and the Windows Firewall. It runs a small web server on `127.0.0.1` only and,
 by default, sends nothing off your computer. It goes online only for things you opt into or trigger yourself: **Telegram notifications** (to your own bot),
-the **update check** (reads GitHub's public release list; off by default), the **download IP database** button (db-ip.com) and the on-demand lookups of the **address inspector**.
+the **update check** (reads GitHub's public release list; off by default), the **download IP database** button (db-ip.com) the on-demand lookups of the **address inspector** and the **outdated-programs check** (`winget`, only when you press "Check for updates").
 Country/ASN lookups use an offline database, so lookups never leave your machine.
 
 > **Status: beta (v0.6.x).** Some admin-only features (country blocking, start-at-boot, firewall restore) have had limited testing.
@@ -18,6 +18,7 @@ Country/ASN lookups use an offline database, so lookups never leave your machine
 
 ## Features
 
+- **Outdated programs** (Startup & Services → Installed programs): "Check for updates" runs Windows' own package manager `winget` and lists programs with a pending upgrade; each row has an *Update* button that runs `winget upgrade --id <id> --exact` after confirmation. Nothing runs until you press the button (winget goes online). The package id comes from winget's own output and is validated. While Gözcü runs as administrator it refuses to run a per-user, user-writable `winget.exe` elevated (privilege escalation) and shows the command for you to run yourself instead.
 - **One-click hardening** (Security Check): items that can be fixed safely and reversibly get a **Fix** button: disabled firewall profiles, firewall logging, SMBv1, Remote Desktop without NLA and a system proxy. Each fix needs admin, shows exactly what will change, is logged as an event, and stores the previous value (`harden_undo.json`) so an **Undo** button can restore it. Everything else is deliberately left manual.
 - **Processes:** CPU/memory/IO, digital signature status, parent chain, command line, SHA-256, a 0–100 risk score, and rules for suspicious command lines
   (encoded PowerShell, download-and-run, LOLBin abuse, Office → shell chains).

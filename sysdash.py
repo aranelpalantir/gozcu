@@ -4401,6 +4401,101 @@ def _usb_loop():
         time.sleep(4)
 
 
+# ---- Güncel olmayan programlar (winget; mantık winget.py'de). Yalnızca kullanıcı düğmeye basınca çalışır.
+import winget   # noqa: E402
+WINGET = {"running": False, "rows": [], "checked": 0, "error": "", "up": {}}
+_WINGET_LOCK = threading.Lock()
+
+
+def _winget_path():
+    return winget.find(ADMIN, writable=syspath.writable_by_users)
+
+
+def _winget_run(args, timeout):
+    path, why = _winget_path()
+    if not path:
+        raise RuntimeError("winget güvenle çalıştırılamıyor")
+    r = subprocess.run([path] + args, capture_output=True, timeout=timeout, creationflags=CREATE_NO_WINDOW,
+                       cwd=syspath.SYS32, stdin=subprocess.DEVNULL)
+    return r.returncode, r.stdout.decode("utf-8", "replace")
+
+
+def api_winget(q):
+    path, why = _winget_path()
+    st = {"available": bool(path), "reason": why, "admin": ADMIN, "manual": winget.manual_command()}
+    with _WINGET_LOCK:
+        st.update(running=WINGET["running"], rows=list(WINGET["rows"]), checked=WINGET["checked"],
+                  error=WINGET["error"], up={k: dict(v) for k, v in WINGET["up"].items()})
+    return st
+
+
+def _winget_check():
+    try:
+        code, out = _winget_run(winget.check_args(), 180)
+        rows = winget.parse_upgrade(out)
+        # çıktıda tablo yoksa: ya güncelleme yoktur ("eşleşen paket yok") ya da çıktı beklenmedik biçimde
+        err = "" if rows or code == 0 or "No installed package" in out or not out.strip() else f"winget çıktısı ayrıştırılamadı (çıkış kodu {code})"
+        with _WINGET_LOCK:
+            WINGET.update(rows=rows, checked=time.time(), error=err, up={})
+        MON.add_event("action", "info", f"Güncel olmayan programlar denetlendi (winget): {len(rows)} güncelleme bekliyor")
+    except Exception as e:
+        with _WINGET_LOCK:
+            WINGET.update(error=f"Denetlenemedi: {e}")
+    finally:
+        with _WINGET_LOCK:
+            WINGET["running"] = False
+
+
+def post_winget_check(b):
+    path, why = _winget_path()
+    if not path:
+        return {"ok": False, "error": "winget bu modda güvenle çalıştırılamıyor; komutu kendi terminalinizde çalıştırın: "
+                + winget.manual_command()}
+    with _WINGET_LOCK:
+        if WINGET["running"]:
+            return {"ok": False, "error": "Denetim zaten sürüyor"}
+        WINGET.update(running=True, error="")
+    threading.Thread(target=_winget_check, daemon=True).start()
+    return {"ok": True}
+
+
+def _winget_upgrade(pkg_id):
+    try:
+        code, out = _winget_run(winget.upgrade_args(pkg_id), 1800)
+        ok = code == 0
+        with _WINGET_LOCK:
+            WINGET["up"][pkg_id] = {"state": "ok" if ok else "err",
+                                    "msg": "Güncellendi" if ok else f"Başarısız (çıkış kodu {code}). Program açıksa kapatıp yeniden deneyin."}
+            if ok:
+                WINGET["rows"] = [r for r in WINGET["rows"] if r["id"] != pkg_id]
+        MON.add_event("action", "info" if ok else "warn", f"winget: {pkg_id} " + ("güncellendi" if ok else f"güncellenemedi (kod {code})"))
+        CACHE["programs"].t = 0
+    except Exception as e:
+        with _WINGET_LOCK:
+            WINGET["up"][pkg_id] = {"state": "err", "msg": f"Başarısız: {e}"}
+
+
+def post_winget_upgrade(b):
+    pkg = str(b.get("id") or "")
+    with _WINGET_LOCK:
+        known = any(r["id"] == pkg for r in WINGET["rows"])       # yalnızca son denetimin listelediği paketler
+        busy = any(v.get("state") == "run" for v in WINGET["up"].values())
+    if not winget.ID_RE.match(pkg) or not known:
+        return {"ok": False, "error": "Bu paket son denetim listesinde yok; önce “Güncellemeleri denetle”ye basın"}
+    if busy:
+        return {"ok": False, "error": "Başka bir güncelleme sürüyor"}
+    path, why = _winget_path()
+    if not path:
+        return {"ok": False, "manual": winget.manual_command(pkg),
+                "error": "Gözcü yönetici olarak çalışıyor ve winget'in yalnızca yöneticilerin yazabildiği bir kopyası bulunamadı; "
+                         "yükseltilmiş çalıştırmak güvenli olmadığı için bunu kendi terminalinizde çalıştırın: " + winget.manual_command(pkg)}
+    with _WINGET_LOCK:
+        WINGET["up"][pkg] = {"state": "run", "msg": "Güncelleniyor…"}
+    MON.add_event("action", "warn", f"winget güncellemesi başlatıldı: {pkg}")
+    threading.Thread(target=_winget_upgrade, args=(pkg,), daemon=True).start()
+    return {"ok": True}
+
+
 def post_program_uninstall(b):
     if ADMIN and str(b.get("id") or "").startswith("HKCU|"):
         # Bu kayıt kullanıcının kendi kayıt defterindedir; standart yetkili her program oraya yazabilir. Oradaki komutu
@@ -5280,7 +5375,7 @@ GET_ROUTES = {
     "/api/network": api_network, "/api/security": api_security, "/api/scan": api_scan_status,
     "/api/drives": api_drives, "/api/token": lambda q: {"token": TOKEN}, "/api/ping": lambda q: {"app": "gozcu"}, "/api/tray": lambda q: {"on": TRAY is not None, "ok": bool(TRAY and TRAY.ok), "status": TRAY.status if TRAY else "kapalı", "tip": tray_tip()}, "/api/suppress": api_suppress, "/api/trustports": api_trustports, "/api/alerts": api_alerts, "/api/alerthistory": api_alerthistory, "/api/autostart": api_autostart, "/api/baseline": api_baseline,
     "/api/cleanup": api_cleanup,
-    "/api/settings": api_settings, "/api/log": lambda q: api_log(q), "/api/lan": api_lan, "/api/addr": api_addr, "/api/prochist": api_prochist, "/api/summary": api_summary, "/api/hosts": api_hosts, "/api/reshist": api_reshist, "/api/version": api_version, "/api/geo": api_geo,
+    "/api/settings": api_settings, "/api/log": lambda q: api_log(q), "/api/lan": api_lan, "/api/addr": api_addr, "/api/prochist": api_prochist, "/api/summary": api_summary, "/api/winget": api_winget, "/api/hosts": api_hosts, "/api/reshist": api_reshist, "/api/version": api_version, "/api/geo": api_geo,
     "/api/thermal": lambda q: THERMAL.summary(points=int((q.get("points") or ["720"])[0])) if THERMAL is not None else {"status": "yok"},
 }
 POST_ROUTES = {
@@ -5292,7 +5387,7 @@ POST_ROUTES = {
     "/api/settings": post_settings, "/api/update/check": post_update_check, "/api/update/install": post_update_install, "/api/notify/summary": post_summary_send, "/api/addr/lookup": post_addr_lookup,
     "/api/lan/meta": post_lan_meta, "/api/lan/forget": post_lan_forget, "/api/lan/sweep": post_lan_sweep, "/api/lan/ports": post_lan_ports,
     "/api/lan/upnp": post_lan_upnp, "/api/locks": post_locks, "/api/locks/delete": post_locks_delete,
-    "/api/programs/uninstall": post_program_uninstall, "/api/lan/trust": post_lan_trust, "/api/oui/download": post_oui_download,
+    "/api/programs/uninstall": post_program_uninstall, "/api/winget/check": post_winget_check, "/api/winget/upgrade": post_winget_upgrade, "/api/lan/trust": post_lan_trust, "/api/oui/download": post_oui_download,
     "/api/hosts/block": post_hosts_block, "/api/hosts/unblock": post_hosts_unblock, "/api/hosts/line": post_hosts_line, "/api/geo/download": post_geo_download,
 }
 

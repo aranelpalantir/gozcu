@@ -2212,7 +2212,7 @@ async function loadSec(force){
   const d = await api("/api/security"+(force?"?force=1":""));
   const ic={ok:"✓",warn:"!",bad:"✕",info:"i"};
   const order={bad:0,warn:1,info:2,ok:3};
-  $("#checks").innerHTML = d.checks.slice().sort((a,b)=>order[a.status]-order[b.status]).map(c=>`<div class="check"><div class="ic ${c.status}">${ic[c.status]}</div><div><b>${esc(c.title)}</b><p>${esc(c.detail)}</p>${c.fix&&c.status!=="ok"?`<div class="fix">→ ${esc(c.fix)}</div>`:""}${c.fixid?`<div style="margin-top:6px"><button class="sm" data-fix="${esc(c.fixid)}" data-ct="${esc(c.confirm)}">Düzelt</button></div>`:""}${c.undoid?`<div style="margin-top:6px"><button class="sm" data-undo="${esc(c.undoid)}" data-ct="${esc(c.undotext)}">Geri al</button> <span class="muted" style="font-size:12px">Gözcü bu maddeyi düzeltmişti</span></div>`:""}</div></div>`).join("");
+  $("#checks").innerHTML = d.checks.slice().sort((a,b)=>order[a.status]-order[b.status]).map(c=>`<div class="check"><div class="ic ${c.status}">${ic[c.status]}</div><div><b>${esc(c.title)}</b><p>${esc(c.detail)}</p>${c.fix&&c.status!=="ok"?`<div class="fix">→ ${esc(c.fix)}</div>`:""}${c.fixid?`<div style="margin-top:6px"><button class="sm" data-fix="${esc(c.fixid)}" data-ct="${esc(c.confirm)}">Düzelt</button></div>`:""}${c.installid?`<div style="margin-top:6px"><button class="sm" data-install="1" data-ct="${esc(c.installtext)}">Güvenli klasöre taşı</button></div>`:""}${c.undoid?`<div style="margin-top:6px"><button class="sm" data-undo="${esc(c.undoid)}" data-ct="${esc(c.undotext)}">Geri al</button> <span class="muted" style="font-size:12px">Gözcü bu maddeyi düzeltmişti</span></div>`:""}</div></div>`).join("");
   const scored=d.checks.filter(c=>c.status!=="info"); const pts=scored.reduce((s,c)=>s+(c.status==="ok"?1:c.status==="warn"?.5:0),0);
   const sc=scored.length?Math.round(pts/scored.length*100):0;
   $("#secscore").textContent=sc; $("#secscore").className="score "+(sc>=85?"ok":sc>=60?"warn":"bad");
@@ -2222,6 +2222,14 @@ async function loadSec(force){
 }
 $("#secreload").onclick=()=>{ loadSec(true); loadBaseline(); };
 $("#checks").addEventListener("click",async e=>{
+  const ib=e.target.closest("[data-install]");
+  if(ib){
+    if(!await uiConfirm(ib.dataset.ct,{ok:"Taşı",danger:false})) return;
+    ib.disabled=true; const r=await post("/api/install",{});
+    if(!r.ok){ ib.disabled=false; toast(r.error||"Başarısız",1); return; }
+    toast("Gözcü taşındı: "+r.dst+" (eski dosya silinmedi: "+r.old+")"+(r.task?" · "+r.task:"")+" — panel yeniden yükleniyor");
+    setTimeout(()=>location.reload(),7000); return;
+  }
   const b=e.target.closest("[data-fix],[data-undo]"); if(!b) return;
   const undo=!!b.dataset.undo, id=b.dataset.undo||b.dataset.fix;
   if(!await uiConfirm((undo?"":"Yönetici yetkisiyle şu değişiklik yapılacak:\n\n")+b.dataset.ct+(undo?"":"\n\nDeğişiklik olay günlüğüne yazılır ve sonradan “Geri al” ile eski haline döndürülebilir."),{ok:undo?"Geri al":"Düzelt",danger:false})) return;

@@ -46,6 +46,7 @@ else:
 
 
 import syspath   # noqa: E402
+import installer   # noqa: E402
 
 
 def self_command(extra=""):
@@ -1929,6 +1930,11 @@ def security_checks():
         r = self_location_risk()
         if r:
             add("selfdir", "Gözcü'nün kurulu olduğu klasör", r[0], r[1])
+            if r[0] != "ok" and ADMIN and FROZEN:
+                checks[-1]["installid"] = "selfdir"
+                checks[-1]["installtext"] = (f"Gozcu.exe, {installer.target_dir()} klasörüne kopyalanacak (yalnızca yöneticiler "
+                                             "yazabilir). Çalışan Gözcü kapanıp oradan yeniden başlayacak; “Açılışta başlat” "
+                                             "açıksa yeni yola taşınır. Şimdiki dosya SİLİNMEZ, yeri bildirilir.")
     except Exception:
         pass
 
@@ -2907,6 +2913,104 @@ def api_autostart(q):
     return {"on": autostart_status(), "admin": ADMIN}
 
 
+# ---- Güvenli klasöre kurulum (mantık installer.py'de): panelden "Güvenli klasöre taşı" ve  Gozcu.exe --install
+def _install_secure(log):
+    """exe'yi Program Files\\Gozcu'ya kurar, görev varsa yeni yola göre yeniden kaydeder. -> installer sonucu (+ "task" notu).
+    Eski dosya silinmez; çalışan süreci durdurmak / yenisini başlatmak çağıranın işidir."""
+    icacls = os.path.join(syspath.SYS32, "icacls.exe")
+
+    def run(argv):
+        return subprocess.run(argv, capture_output=True, timeout=120, cwd=syspath.SYS32,
+                              creationflags=CREATE_NO_WINDOW).returncode
+    res = installer.install(sys.executable, installer.target_dir(), run, weak=syspath.writable_by_users, icacls=icacls)
+    if not res["ok"]:
+        return res
+    res["task"] = ""
+    try:
+        had_task = autostart_status()
+    except Exception:
+        had_task = False
+    if had_task:      # yalnızca zaten açık olan "Açılışta başlat" yeni yola taşınır; kapalıysa açılmaz
+        code, err = _register_task(res["dst"], "--no-browser", syspath.SYS32)
+        res["task"] = "Açılışta başlat yeni yola taşındı" if code == 0 else \
+            "Açılışta başlat yeni yola taşınamadı: " + (clean_ps_err(err) or "hata") + " (panelden kapatıp yeniden açın)"
+    log("action", "warn", f"Gözcü güvenli klasöre kuruldu: {res['dst']} (eski dosya duruyor: {res['src']})")
+    if res["task"]:
+        log("action", "info", res["task"])
+    return res
+
+
+def post_install_secure(b):
+    need_admin()
+    if not FROZEN:
+        return {"ok": False, "error": "Yalnızca paketlenmiş Gozcu.exe kendini taşıyabilir (geliştirme kopyası değil)."}
+    res = _install_secure(MON.add_event)
+    if not res["ok"]:
+        return {"ok": False, "error": res["error"]}
+    exe = res["dst"]
+    persist_alert({"t": time.time(), "level": "info", "cat": "update", "name": "Gozcu.exe",
+                   "msg": f"Gözcü güvenli klasöre taşındı: {exe}", "exe": exe})
+
+    def restart():       # güncelleme akışıyla aynı: verileri kaydet, yenisini aynı portta başlat, bunu kapat
+        time.sleep(1.0)
+        for fn in (lambda: NETWATCH and NETWATCH.save(), lambda: NETTRACE and NETTRACE.stop(), lambda: RESHIST.flush(),
+                   lambda: PROCHIST.flush()):
+            try:
+                fn()
+            except Exception:
+                pass
+        try:
+            subprocess.Popen([exe, "--no-browser", "--wait-port", "--port", str(PORT)], cwd=syspath.SYS32,
+                             env=_restart_env(), close_fds=True, creationflags=CREATE_NO_WINDOW | 0x00000200)
+        except Exception:
+            traceback.print_exc()
+            return          # başlatılamadıysa eski süreç çalışmaya devam eder
+        time.sleep(1.0)
+        tray_stop()
+        os._exit(0)
+    threading.Thread(target=restart, daemon=True).start()
+    return {"ok": True, "dst": exe, "old": res["src"], "task": res.get("task", "")}
+
+
+def cli_install():
+    """Gozcu.exe --install: yönetici değilse onay isteyerek yeniden başlar; yöneticiyse kurar, eski süreci durdurur,
+    yenisini başlatır. Eski dosyayı silmez. Konsolsuz exe olduğu için sonuç bir ileti kutusunda gösterilir."""
+    def say(msg):
+        print(msg)
+        if FROZEN:
+            try:
+                ctypes.windll.user32.MessageBoxW(None, msg, "Gözcü kurulumu", 0x40)
+            except Exception:
+                pass
+    if not FROZEN:
+        say("--install yalnızca paketlenmiş Gozcu.exe için geçerlidir.")
+        return 1
+    if not ADMIN:
+        r = ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, "--install", syspath.SYS32, 1)
+        if r <= 32:
+            say("Kurulum için yönetici onayı gerekiyor; iptal edildi.")
+            return 1
+        return 0
+    res = _install_secure(lambda *a: None)
+    if not res["ok"]:
+        say(installer.done_text(res))
+        return 1
+    procs = [(p.info["pid"], p.info.get("exe")) for p in psutil.process_iter(["pid", "exe"])]
+    for pid in installer.pick_instances(procs, res["src"], res["dst"], os.getpid()):
+        try:
+            psutil.Process(pid).terminate()
+        except psutil.Error:
+            pass
+    try:
+        subprocess.Popen([res["dst"], "--wait-port"], cwd=syspath.SYS32, env=_restart_env(), close_fds=True,
+                         creationflags=CREATE_NO_WINDOW | 0x00000200)
+    except OSError as e:
+        say(installer.done_text(res) + f"\nYeni Gözcü başlatılamadı ({e}); {res['dst']} dosyasını açın.")
+        return 1
+    say(installer.done_text(res) + (("\n" + res["task"]) if res.get("task") else ""))
+    return 0
+
+
 def post_autostart(b):
     need_admin()
     if not b.get("enable"):
@@ -2920,6 +3024,15 @@ def post_autostart(b):
     pw = os.path.join(os.path.dirname(exe), "pythonw.exe")
     if not FROZEN and os.path.isfile(pw):
         exe = pw
+    code, err = _register_task(exe, args, wdir)
+    if code != 0:
+        return {"ok": False, "error": clean_ps_err(err) or "Görev oluşturulamadı"}
+    MON.add_event("action", "info", "Açılışta otomatik başlatma açıldı (oturum açılınca, yönetici yetkisiyle)")
+    return {"ok": True, "on": True}
+
+
+def _register_task(exe, args, wdir):
+    """Açılışta başlat görevini verilen yol için (yeniden) kaydeder. -> (çıkış kodu, hata metni)"""
     code, out, err = run_ps(
         "$u = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name;"
         " $a = New-ScheduledTaskAction -Execute $env:GOZCU_EXE -Argument $env:GOZCU_ARGS -WorkingDirectory $env:GOZCU_DIR;"
@@ -2931,10 +3044,7 @@ def post_autostart(b):
         " -Description 'Gözcü: ağ ve sistem izleme paneli' -Force | Out-Null",
         timeout=60, env_extra={"GOZCU_T": TASK_NAME, "GOZCU_EXE": exe, "GOZCU_DIR": wdir,
                                "GOZCU_ARGS": args})
-    if code != 0:
-        return {"ok": False, "error": clean_ps_err(err) or "Görev oluşturulamadı"}
-    MON.add_event("action", "info", "Açılışta otomatik başlatma açıldı (oturum açılınca, yönetici yetkisiyle)")
-    return {"ok": True, "on": True}
+    return code, err
 
 
 # ---- Sistem tepsisi simgesi (paneli aç / durum / kapat)
@@ -5597,7 +5707,7 @@ POST_ROUTES = {
     "/api/fw/logging": post_fw_logging, "/api/startup/toggle": post_startup_toggle, "/api/reveal": post_reveal, "/api/scan": post_scan,
     "/api/scan/cancel": post_scan_cancel, "/api/elevate": post_elevate, "/api/alerts/clear": post_clear_alerts,
     "/api/suspend": post_suspend, "/api/priority": post_priority, "/api/baseline/save": post_baseline_save,
-    "/api/cleanup": post_cleanup, "/api/harden": post_harden, "/api/harden/undo": post_harden_undo,
+    "/api/cleanup": post_cleanup, "/api/install": post_install_secure, "/api/harden": post_harden, "/api/harden/undo": post_harden_undo,
     "/api/settings": post_settings, "/api/update/check": post_update_check, "/api/update/install": post_update_install, "/api/notify/summary": post_summary_send, "/api/addr/lookup": post_addr_lookup,
     "/api/lan/meta": post_lan_meta, "/api/lan/forget": post_lan_forget, "/api/lan/sweep": post_lan_sweep, "/api/lan/ports": post_lan_ports,
     "/api/lan/upnp": post_lan_upnp, "/api/locks": post_locks, "/api/locks/delete": post_locks_delete,
@@ -5845,6 +5955,8 @@ def main():
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
+    if "--install" in sys.argv:        # exe'yi Program Files\\Gozcu'ya taşır (yönetici onayı ister)
+        sys.exit(cli_install())
     if "--reset-pin" in sys.argv:      # unutulan PIN: yönetici komut satırından  Gozcu.exe --reset-pin
         try:
             AUTH.reset()

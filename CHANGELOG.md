@@ -2,6 +2,12 @@
 
 Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürüm sayfasındaki notlar bu dosyadaki ilgili bölümden alınır.
 
+## v0.7.2
+
+### Yeni
+
+- **Yerel ağ cihazlarının ağdaki adı** (Ağ → Yerel ağ): cihaz listesinde ad olarak yalnızca MAC adresinden bulunan ağ kartı üreticisi (ör. çipi yapan firma) görünüyordu. Artık Gözcü çevrimiçi cihazlara kendi adlarını soruyor: önce mDNS (Apple cihazları, Android, yazıcılar, Chromecast), cevap yoksa NetBIOS (Windows bilgisayarları, NAS). Her sorgu yalnızca o cihaza giden tek bir UDP paketidir, internete çıkmaz; bulunan ad 6 saatte, bulunamayan 1 saatte bir yeniden sorulur. Sorgular yalnızca kendi ağınızda (Windows'un Özel / Etki alanı saydığı ya da “Bu benim ağım” dediğiniz ağ) yapılır; kafe, otel gibi Ortak ağlardaki cihazlara gönderilmez. Listede ad sırası: etiketiniz, ağdaki adı, DNS adı (modemin bildiği), üretici; üretici alt satıra iner. Ayrıntı çekmecesi adın kaynağını gösterir; ad aramada ve CSV dışa aktarmada da yer alır.
+
 ## v0.7.1
 
 Hata düzeltmesi.

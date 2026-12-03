@@ -58,7 +58,7 @@ def self_command(extra=""):
     return sys.executable, f'"{os.path.abspath(__file__)}" {extra}'.strip(), syspath.SYS32
 
 
-VERSION = "0.7.1"          # version_info.txt ile aynı tutulur (tests/test_core.py denetler)
+VERSION = "0.7.2"          # version_info.txt ile aynı tutulur (tests/test_core.py denetler)
 REPO = "aranelpalantir/gozcu"
 
 from settings import Settings   # noqa: E402

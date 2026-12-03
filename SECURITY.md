@@ -22,6 +22,17 @@ Only the latest commit on `main` / the latest release.
 - Actions that change the system (firewall rules, process termination, scheduled task) require the dashboard to be started as administrator.
 - Telegram bot tokens are encrypted with Windows DPAPI (current Windows account only) and are never sent back to the browser.
 
+## Known limits
+
+- Without a PIN, any program running as your user can read the dashboard and trigger its actions (the per-run token is served to
+  local clients). If Gözcü runs elevated, set a PIN.
+- The PIN session cookie is scoped to the host, not the port (a browser rule): another local program that gets you to open its own
+  `127.0.0.1:<port>` page in the same browser receives that cookie.
+- Keep `Gozcu.exe` in a folder only administrators can write to (e.g. `C:\Program Files\Gozcu`). If standard users can replace the file,
+  they gain administrator rights the next time it starts; the Security Check page reports this. The single-file exe also unpacks itself
+  into the user's temp folder at start, which other programs of the same user can write to.
+- The self-update verifies the download against the SHA-256 published in the same release; the exe is not code-signed.
+
 ## Network scanning
 
 The local-network section can send ARP requests across your own subnet and try a fixed list of common TCP ports on one chosen device. Both run only

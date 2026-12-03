@@ -19,6 +19,7 @@ pin.json
 summary_state.json
 lan_devices.json
 usb_devices.json
+gozcu.log
 backups/
 *.tmp
 *.bak

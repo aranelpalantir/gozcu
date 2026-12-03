@@ -121,8 +121,10 @@ class UsbWatch:
                                        f"bu, klavye taklidi yapıp komut yazan bir saldırı cihazı (BadUSB) olabilir: hemen çıkarın."))
                 else:
                     k["last"] = now
-            if not self.seeded:
-                self.seeded, dirty = True, True       # ilk çalıştırma: takılı klavyeler referans
+            if not self.seeded and kbds:
+                # ilk çalıştırma: takılı klavyeler referans. Liste boşsa (Uzak Masaüstü oturumu, API hatası) referans
+                # alınmaz; yoksa sonradan görülen her gerçek klavye "yeni" diye uyarı üretirdi.
+                self.seeded, dirty = True, True
             for root, info in drives.items():
                 if root not in self.drives:
                     size = f" · {info['fs']}" if info.get("fs") else ""

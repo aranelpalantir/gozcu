@@ -2,6 +2,51 @@
 
 Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürüm sayfasındaki notlar bu dosyadaki ilgili bölümden alınır.
 
+## Sonraki sürüm
+
+Kapsamlı bir kod incelemesinin sonuçları: yeni özellik yok, güvenlik sertleştirmeleri, daha az yanlış alarm ve belirgin biçimde daha düşük CPU kullanımı.
+
+### Güvenlik
+
+- Gözcü yardımcı programları (PowerShell, netsh, ping…) artık tam yollarıyla ve System32 çalışma klasöründen başlatıyor. Önceden çalışma
+  klasörü kullanıcının yazabildiği veri klasörüydü; oraya bırakılan sahte bir `powershell.exe` yönetici yetkisiyle çalışabilirdi.
+- “Ağ trafiği” tablosundaki *Kes* düğmesi, adında özel karakter bulunan bir program için panelde kod çalıştırılmasına izin veriyordu (XSS).
+- Sınırı aşan bir istek gövdesi, aynı bağlantıda ikinci bir istek gibi yorumlanabiliyordu (istek kaçırma); artık bağlantı kapatılıyor.
+- Silinemeyen dosyalar: `\\?\`, `\\sunucu\C$`, kısa (8.3) adlar ve bağlantı noktaları üzerinden korunan klasörlere ulaşılabiliyordu.
+- Kullanıcıya özel (HKCU) programların kaldırma komutu artık yönetici yetkisiyle çalıştırılmıyor; Windows'un Uygulamalar sayfası açılıyor.
+- PIN: yönetici / standart mod arasında geçince PIN sessizce devre dışı kalabiliyordu; iki konum da okunuyor. PIN klasörünün sahipliği her
+  açılışta yöneticilere veriliyor. `--reset-pin` çalışan Gözcü'de yeniden başlatmadan etkili oluyor.
+- Port denetimi 100.64.0.0/10 aralığına yalnızca bilgisayarda Tailscale adresi varsa izin veriyor; UPnP sorgusu yönlendirmeleri izlemiyor.
+- Güvenlik Kontrolü'ne yeni madde: `Gozcu.exe` standart yetkili programların yazabildiği bir klasördeyse uyarır.
+
+### Daha az yanlış alarm, daha az kaçan olay
+
+- Fidye yazılımı uyarısı: `.jpg → .jpeg` toplu yeniden adlandırma, fotoğraf kopyalama, arşiv açma ve depo güncelleme artık uyarı üretmiyor;
+  eşzamanlı klasörlerdeki yeniden adlandırmalar birbirine karışmıyor; olaylar izlenemeyecek kadar hızlı gelirse bu da uyarı sayılıyor.
+- Otomatik askıya alma yalnızca güçlü kanıtla çalışıyor: işlem değişen dosyaları açık tutuyor **ve** geçerli imzası yok. İmzalı programlar ve
+  “en çok disk kullanan” tahmini asla otomatik askıya alınmıyor.
+- Kalıcılık izleme artık `\Microsoft\` görev klasörünü de izliyor (zararlıların sık kullandığı gizlenme yeri); güncelleyicilerin her sürümde
+  değişen görev / servis adları ve geçici olarak okunamayan servisler uyarı üretmiyor; silinip yeniden eklenen kayıt yeniden uyarılıyor.
+- Yerel ağ: yeni cihaz uyarısı yalnızca kendi ağınızda (Windows'un Özel saydığı ya da “Bu benim ağım” dediğiniz) ve ağa bağlandıktan 3 dakika
+  sonra veriliyor; telefon erişim noktaları ve tekrarlayıcılar yanlış “ağ geçidi taklidi” uyarısı üretmiyor; UPnP referansı yönlendiriciye özel.
+- Ağ trafiği: “toplam yükleme” uyarısı 6 saatte bir yinelenmek yerine her katlanışta bir kez veriliyor; sonlanan işlemlerin sayaçları siliniyor;
+  çok sayıda adresle konuşan programlarda “yeni adres” uyarısı kesiliyor.
+- Oturum açma: kilit ekranındaki yazım hataları uyarı üretmiyor; Uzak Masaüstü'ne yeniden bağlanma da görülüyor.
+- USB: klavye listesi boş okunursa (Uzak Masaüstü oturumu) referans alınmıyor.
+
+### Performans
+
+- Arka plandaki PowerShell çağrıları büyük ölçüde azaldı (ölçüm: 5 dakikada 40 çağrı ve bir çekirdeğin yaklaşık %30'u). Ağdaki cihaz listesi
+  doğrudan Windows'tan okunuyor (8 saniye yerine 2 milisaniye); güvenlik duvarı kuralları yalnızca kayıt defterinde değiştiklerinde yeniden
+  okunuyor (değişiklik artık 90 saniye yerine 10 saniyede fark ediliyor); ağ bilgisi yalnızca ağ değişince tazeleniyor.
+
+### Diğer
+
+- Konsolsuz `Gozcu.exe` artık arka plan hatalarını `gozcu.log` dosyasına yazıyor (komut paleti → *Hata günlüğünü göster*).
+- Arayüz: olay türü süzgeçleri yeni türleri gizliyordu; tablo başlığına tıklayınca sıralama bazı sayfalarda çalışmıyordu; pencerelerde Enter
+  odaktaki düğme yerine her zaman “Tamam”a basıyordu; dar pencerede Ayarlar / PIN / Kapat düğmelerine ulaşılamıyordu; sekmeler ve süzgeçler
+  klavyeyle kullanılabiliyor.
+
 ## v0.6.0
 
 ### Yeni

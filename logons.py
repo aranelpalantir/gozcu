@@ -11,6 +11,7 @@ from collections import deque
 WINDOW = 600
 SOURCE_HIGH = 5
 TOTAL_HIGH = 20
+LOCAL_SRC = ("", "-", "127.0.0.1", "::1")       # olay bu bilgisayarın kendisinden (kilit ekranı, yerel oturum)
 STATUS = {"0xc000006a": "yanlış parola", "0xc0000064": "böyle bir kullanıcı yok", "0xc0000234": "hesap kilitli",
           "0xc0000072": "hesap devre dışı", "0xc000006f": "izin verilmeyen saat", "0xc0000070": "izin verilmeyen bilgisayar",
           "0xc0000193": "hesabın süresi dolmuş", "0xc0000071": "parolanın süresi dolmuş", "0xc0000133": "saat uyuşmuyor",
@@ -18,7 +19,10 @@ STATUS = {"0xc000006a": "yanlış parola", "0xc0000064": "böyle bir kullanıcı
 LOGON_TYPES = {2: "yerel", 3: "ağ", 7: "kilit açma", 8: "ağ (düz metin)", 10: "Uzak Masaüstü", 11: "önbellek"}
 
 PS_QUERY = (
-    "$xp = \"*[System[(EventID=4625 or EventID=4624) and TimeCreated[timediff(@SystemTime) <= $env:GOZCU_MS]]]\";"
+    # 4624 (başarılı oturum) dakikada onlarca kez yazılır (servisler); yalnızca Uzak Masaüstü (tür 10) ve
+    # kilit açma / Uzak Masaüstü'ne yeniden bağlanma (tür 7) istenir.
+    "$xp = \"*[System[TimeCreated[timediff(@SystemTime) <= $env:GOZCU_MS]] and (System[EventID=4625] or"
+    " (System[EventID=4624] and EventData[Data[@Name='LogonType']='10' or Data[@Name='LogonType']='7']))]\";"
     " Get-WinEvent -LogName Security -FilterXPath $xp -MaxEvents 1000 -ErrorAction SilentlyContinue | ForEach-Object {"
     " $x = [xml]$_.ToXml(); $d = @{}; foreach($n in $x.Event.EventData.Data){ $d[$n.Name] = $n.'#text' };"
     " [pscustomobject]@{ rid=$_.RecordId; id=$_.Id; t=[int64](($_.TimeCreated.ToUniversalTime() - [datetime]'1970-01-01').TotalSeconds);"
@@ -75,7 +79,9 @@ class LogonWatch:
         for r in new:
             if r["id"] == 4625:
                 self.fails.append(r)
-            elif r["id"] == 4624 and r["lt"] == 10:
+            elif r["id"] == 4624 and r["lt"] in (10, 7):
+                if r["lt"] == 7 and r["ip"] in LOCAL_SRC:
+                    continue                 # bu bilgisayarın başında kilit açma
                 self.rdp.append(r)
                 src = r["ip"] or r["ws"] or "?"
                 if _public(r["ip"]):
@@ -89,9 +95,10 @@ class LogonWatch:
         recent = [f for f in self.fails if f["t"] >= now - WINDOW]
         by_src = {}
         for f in recent:
-            by_src.setdefault(f["ip"] if f["ip"] not in ("", "-") else (f["ws"] or "yerel"), []).append(f)
+            by_src.setdefault("yerel" if f["ip"] in LOCAL_SRC else f["ip"], []).append(f)
         for src, fs in by_src.items():
-            if len(fs) >= SOURCE_HIGH and any(f in new for f in fs):
+            # bu bilgisayarın başındaki yazım hataları için eşik iki katıdır (kilit ekranında parolayı yanlış yazmak)
+            if len(fs) >= (2 * SOURCE_HIGH if src == "yerel" else SOURCE_HIGH) and any(f in new for f in fs):
                 users = sorted({f["user"] for f in fs})
                 why = sorted({f["why"] for f in fs if f["why"]})
                 where = "internetten" if _public(src) else "yerel ağdan" if src not in ("yerel",) else "bu bilgisayarda"

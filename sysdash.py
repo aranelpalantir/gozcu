@@ -45,11 +45,16 @@ else:
     APP_DIR = SCRIPT_DIR
 
 
+import syspath   # noqa: E402
+
+
 def self_command(extra=""):
-    """Gözcü'yü yeniden başlatmak için (yürütülebilir, argümanlar, çalışma klasörü)."""
+    """Gözcü'yü yeniden başlatmak için (yürütülebilir, argümanlar, çalışma klasörü).
+    Çalışma klasörü System32'dir: kullanıcının yazabildiği bir klasör (ör. veri klasörü) olursa, oraya bırakılan
+    sahte bir yardımcı program yönetici yetkisiyle çalıştırılabilirdi."""
     if FROZEN:
-        return sys.executable, extra.strip(), APP_DIR
-    return sys.executable, f'"{os.path.abspath(__file__)}" {extra}'.strip(), APP_DIR
+        return sys.executable, extra.strip(), syspath.SYS32
+    return sys.executable, f'"{os.path.abspath(__file__)}" {extra}'.strip(), syspath.SYS32
 
 
 VERSION = "0.6.0"          # version_info.txt ile aynı tutulur (tests/test_core.py denetler)
@@ -78,10 +83,15 @@ ADMIN = is_admin()
 # PIN ile panel kilidi. Yönetici olarak çalışan Gozcu.exe özeti yalnızca yöneticilerin erişebildiği bir klasörde
 # tutar (standart yetkili bir program dosyayı okuyup silemesin); diğer durumlarda veri klasöründe durur.
 from auth import PinAuth, LOCK_HTML   # noqa: E402
+# Yetki düzeyi değişince (yönetici olarak yeniden başlatma ya da tersi) PIN kaybolmasın diye öbür konuma da bakılır.
+_PIN_ADMIN = os.path.join(os.environ.get("ProgramData") or r"C:\ProgramData", "Gozcu", "pin.json")
+_PIN_USER = os.path.join(APP_DIR, "pin.json")
 if FROZEN and ADMIN:
-    AUTH = PinAuth(os.path.join(os.environ.get("ProgramData") or r"C:\ProgramData", "Gozcu", "pin.json"), protect=True)
+    AUTH = PinAuth(_PIN_ADMIN, protect=True, fallback=_PIN_USER)
+elif FROZEN:
+    AUTH = PinAuth(_PIN_USER, fallback=_PIN_ADMIN)
 else:
-    AUTH = PinAuth(os.path.join(APP_DIR, "pin.json"))
+    AUTH = PinAuth(_PIN_USER)
 
 # --------------------------------------------------------------------------
 # Port / risk bilgisi
@@ -363,9 +373,9 @@ def run_ps(script, timeout=90, env_extra=None):
     if env_extra:
         env.update(env_extra)
     r = subprocess.run(
-        ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+        [syspath.POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
          "-EncodedCommand", enc],
-        capture_output=True, timeout=timeout, creationflags=CREATE_NO_WINDOW, env=env)
+        capture_output=True, timeout=timeout, creationflags=CREATE_NO_WINDOW, env=env, cwd=syspath.SYS32)
     return (r.returncode, r.stdout.decode("utf-8", "replace").lstrip("\ufeff"),
             r.stderr.decode("utf-8", "replace"))
 
@@ -738,6 +748,7 @@ class Monitor(threading.Thread):
             self.alert_cool[key] = now
         ev = self.add_event("alert", level, msg, cat=cat, **data)
         self.alerts.append(ev)
+        return ev
 
     def watch_resources(self, now, cpu, vm, procs):
         """Kalıcı yüksek CPU/bellek, dolan disk ve olası bellek sızıntısı uyarıları."""
@@ -1371,13 +1382,14 @@ def _update_install():
     UPD_INST.update(state="restart", msg=f"{latest['tag']} kuruldu, Gözcü yeniden başlatılıyor…")
     persist_alert({"t": time.time(), "level": "info", "cat": "update", "name": "Gozcu.exe",
                    "msg": f"Gözcü güncellendi: {VERSION} → {latest['tag']}"})
-    for fn in (lambda: NETWATCH and NETWATCH.save(), lambda: NETTRACE and NETTRACE.stop(), lambda: RESHIST.flush()):
+    for fn in (lambda: NETWATCH and NETWATCH.save(), lambda: NETTRACE and NETTRACE.stop(), lambda: RESHIST.flush(),
+               lambda: PROCHIST.flush()):
         try:
             fn()
         except Exception:
             pass
     try:
-        subprocess.Popen([exe, "--no-browser", "--wait-port", "--port", str(PORT)], cwd=APP_DIR, env=_restart_env(),
+        subprocess.Popen([exe, "--no-browser", "--wait-port", "--port", str(PORT)], cwd=syspath.SYS32, env=_restart_env(),
                          close_fds=True, creationflags=CREATE_NO_WINDOW | 0x00000200)   # CREATE_NEW_PROCESS_GROUP
     except Exception as e:
         UPD_INST.update(state="err", msg=f"Yeni sürüm kuruldu ama başlatılamadı ({e}). Gözcü'yü kapatıp yeniden açın.")
@@ -1646,7 +1658,11 @@ def services():
         try:
             d = s.as_dict()
         except Exception:
-            continue
+            # Bazı servisler bu yetkiyle okunamaz (ya da geçici hata): adıyla, komutsuz olarak listede kalsın.
+            try:
+                d = {"name": s.name(), "display_name": s.name(), "status": "", "start_type": "", "binpath": ""}
+            except Exception:
+                continue
         bp = d.get("binpath") or ""
         low = bp.lower().strip('"')
         start = d.get("start_type")
@@ -1725,7 +1741,7 @@ def post_service_startup(b):
     if name.lower() in PROTECTED_SVC and mode in ("manual", "disabled"):
         return {"ok": False, "error": "Bu servis Windows'un çalışması için kritik; Gözcü başlangıç türünü 'El ile' ya da 'Devre dışı' yapmaz."}
     prev = "delayed" if (svc["start"] == "automatic" and svc.get("delayed")) else svc["start"]
-    r = subprocess.run(["sc.exe", "config", name, "start=", SVC_MODES[mode]], capture_output=True, creationflags=CREATE_NO_WINDOW, timeout=60)
+    r = subprocess.run([syspath.exe("sc.exe"), "config", name, "start=", SVC_MODES[mode]], capture_output=True, creationflags=CREATE_NO_WINDOW, timeout=60)
     if r.returncode != 0:
         txt = (r.stdout + r.stderr).decode("oem", "replace").strip().splitlines()
         return {"ok": False, "error": _svc_err(txt[-1] if txt else "") or "Başlangıç türü değiştirilemedi"}
@@ -1737,6 +1753,12 @@ def post_service_startup(b):
 
 
 def neighbors():
+    """ARP tablosu. Doğrudan Windows'tan okunur (~2 ms); olmazsa eski PowerShell yoluna düşer (~8 sn)."""
+    try:
+        import lanwatch as _lw
+        return _lw.arp_table()
+    except Exception:
+        pass
     return ps_json(
         "Get-NetNeighbor -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.State -ne 'Unreachable' -and $_.LinkLayerAddress -and $_.LinkLayerAddress -ne '00-00-00-00-00-00' -and $_.LinkLayerAddress -ne 'FF-FF-FF-FF-FF-FF' } |"
         " ForEach-Object { [pscustomobject]@{ ip=$_.IPAddress; mac=$_.LinkLayerAddress; state=\"$($_.State)\"; nic=$_.InterfaceAlias } }"
@@ -1756,6 +1778,27 @@ def reg_get(hive, key, name, default=None):
             return winreg.QueryValueEx(k, name)[0]
     except OSError:
         return default
+
+
+def self_location_risk():
+    """Gözcü yönetici olarak çalışırken exe'si (ya da klasörü) standart yetkili programların yazabildiği bir yerdeyse,
+    o programlar exe'yi değiştirip bir sonraki başlatmada yönetici yetkisi kazanabilir. -> (düzey, açıklama) ya da None"""
+    if not FROZEN:
+        return None
+    exe = sys.executable
+    folder = os.path.dirname(exe)
+    prof = os.path.normcase(os.environ.get("USERPROFILE") or "\\yok")
+    in_profile = os.path.normcase(exe).startswith(prof + os.sep)
+    weak = [p for p in (exe, folder) if syspath.writable_by_users(p)]
+    if not weak and not in_profile:
+        return ("ok", f"{folder}: yalnızca yöneticiler değiştirebilir.")
+    where = "kullanıcı klasörünüzün içinde" if in_profile and not weak else "standart yetkili programların yazabildiği bir yerde"
+    fix = ("Gozcu.exe'yi yalnızca yöneticilerin yazabildiği bir klasöre taşıyın (ör. C:\\Program Files\\Gozcu\\), "
+           "sonra “Açılışta başlat”ı kapatıp yeniden açın.")
+    if ADMIN:
+        return ("bad", f"Gozcu.exe {where} ({folder}) ve Gözcü yönetici olarak çalışıyor. Bu bilgisayarda çalışan herhangi bir "
+                       f"program dosyayı değiştirip Gözcü'nün bir sonraki başlatılışında yönetici yetkisi kazanabilir. {fix}")
+    return ("info", f"Gozcu.exe {where} ({folder}). Gözcü'yü yönetici olarak çalıştıracaksanız: {fix}")
 
 
 def dt_txt(t):
@@ -1875,6 +1918,13 @@ def security_checks():
     except OSError as e:
         add("hosts", "hosts dosyası", "info", f"Okunamadı: {e}")
 
+    try:      # Gözcü'nün kendi dosyası korunuyor mu
+        r = self_location_risk()
+        if r:
+            add("selfdir", "Gözcü'nün kurulu olduğu klasör", r[0], r[1])
+    except Exception:
+        pass
+
     try:      # başarısız oturum açma denemeleri (logons modülü dosyanın aşağısında içe aktarılır)
         lg = LOGONS.summary()
         if lg["status"] != "ok":
@@ -1960,7 +2010,7 @@ def security_checks():
 CACHE = {
     "fw_profiles": Cached(fw_profiles, 20),
     "fw_rules": Cached(fw_rules, 60),
-    "net_profiles": Cached(fw_active_profile, 30),
+    "net_profiles": Cached(fw_active_profile, 120),
     "startup": Cached(startup_items, 30),
     "tasks": Cached(sched_tasks, 120),
     "services": Cached(services, 30),
@@ -3201,6 +3251,32 @@ def non_private_cidrs():
     return [str(n) for n in sorted(v4 + v6, key=lambda n: (n.version, n.network_address))]
 
 
+_FW_KEYS = [r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules",
+            r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\StandardProfile",
+            r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\PublicProfile",
+            r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\DomainProfile",
+            r"SOFTWARE\Policies\Microsoft\WindowsFirewall\FirewallRules",
+            r"SOFTWARE\Policies\Microsoft\WindowsFirewall"]
+
+
+def fw_stamp():
+    """Güvenlik duvarı kurallarının / profillerinin kayıt defterindeki son yazılma zamanları. Değişmediyse kurallar da
+    değişmemiştir; böylece pahalı PowerShell sorguları yalnızca gerçekten bir şey değiştiğinde çalışır. Okunamazsa None."""
+    out = []
+    for i, k in enumerate(_FW_KEYS):
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, k) as h:
+                sub, vals, ft = winreg.QueryInfoKey(h)
+                out.append((sub, vals, ft))
+        except FileNotFoundError:
+            out.append(None)
+        except OSError:
+            if i == 0:
+                return None
+            out.append(None)
+    return tuple(out)
+
+
 def netcut_status():
     try:
         code, out, err = run_ps("@(Get-NetFirewallRule -DisplayName ($env:SYSDASH_ARG + '*') -ErrorAction SilentlyContinue).Count",
@@ -3213,9 +3289,14 @@ def netcut_status():
 
 
 def _netcut_loop():
+    last, t_full = object(), 0
     while True:
-        netcut_status()
-        time.sleep(30)
+        stamp = fw_stamp()
+        # kurallar değişmediyse "internet kesik mi" de değişmemiştir (yedek: 30 dakikada bir yine sor)
+        if stamp is None or stamp != last or time.time() - t_full > 1800:
+            netcut_status()
+            last, t_full = stamp, time.time()
+        time.sleep(30 if stamp is None else 10)
 
 
 def _netcut_remove():
@@ -3386,7 +3467,7 @@ _last_auto_bk = [0.0]
 
 
 def _netsh(*args):
-    r = subprocess.run(["netsh", "advfirewall", *args], capture_output=True, creationflags=CREATE_NO_WINDOW, timeout=120)
+    r = subprocess.run([syspath.exe("netsh.exe"), "advfirewall", *args], capture_output=True, creationflags=CREATE_NO_WINDOW, timeout=120)
     txt = (r.stdout + r.stderr).decode("oem", "replace").strip()
     return r.returncode == 0, txt
 
@@ -3801,7 +3882,14 @@ def fw_watch_loop():
         closed = True
     except (OSError, ValueError):
         pass
+    last_stamp, t_full = object(), 0
     while True:
+        stamp = fw_stamp()
+        # Kurallar kayıt defterinde değişmediyse pahalı sorguyu atla (yedek: 30 dakikada bir tam denetim).
+        if stamp is not None and stamp == last_stamp and time.time() - t_full < 1800 and prev is not None:
+            time.sleep(10)
+            continue
+        last_stamp, t_full = stamp, time.time()
         try:
             profs, _ = CACHE["fw_profiles"].get(True)
             rules, _ = CACHE["fw_rules"].get(True)
@@ -3824,7 +3912,7 @@ def fw_watch_loop():
                     pass
         except Exception:
             traceback.print_exc()
-        time.sleep(FW_WATCH_SECS)
+        time.sleep(FW_WATCH_SECS if stamp is None else 10)
 
 
 def post_fw_remove(b):
@@ -3898,7 +3986,7 @@ def post_reveal(b):
     path = str(b.get("path", ""))
     if not os.path.exists(path):
         return {"ok": False, "error": "Yol bulunamadı"}
-    subprocess.Popen(["explorer.exe", "/select,", os.path.normpath(path)])
+    subprocess.Popen([syspath.EXPLORER, "/select,", os.path.normpath(path)])
     return {"ok": True}
 
 
@@ -4142,7 +4230,7 @@ def _logon_loop():
                 first = False
         except Exception as e:
             LOGONS.status = f"okunamadı: {e}"
-        time.sleep(60)
+        time.sleep(120)
 
 
 USB = usbwatch.UsbWatch(os.path.join(APP_DIR, "usb_devices.json"))
@@ -4162,6 +4250,13 @@ def _usb_loop():
 
 
 def post_program_uninstall(b):
+    if ADMIN and str(b.get("id") or "").startswith("HKCU|"):
+        # Bu kayıt kullanıcının kendi kayıt defterindedir; standart yetkili her program oraya yazabilir. Oradaki komutu
+        # yönetici yetkisiyle çalıştırmak yetki yükseltme açığı olurdu: Windows'un kendi sayfasına yönlendir.
+        if not b.get("dry"):
+            subprocess.Popen([syspath.EXPLORER, "ms-settings:appsfeatures"])
+            MON.add_event("action", "info", "Kullanıcıya özel programın kaldırılması için Windows Ayarlar açıldı")
+        return {"ok": True, "settings": True, "cmd": ""}
     cmd, err = programs.uninstall_command(b.get("id"))
     if err:
         return {"ok": False, "error": err}
@@ -4208,8 +4303,8 @@ def _hosts_report(prev, entries, closed):
     risky = [k for k in added if info[k][0] in ("bad", "warn")]
     for k in risky[:10]:
         lvl, why = info[k]
-        MON.add_alert(("hosts", k), "high" if lvl == "bad" else "warn",
-                      f"hosts dosyasına kayıt eklendi{when}: {k} — {why}", name="hosts")
+        MON.add_alert_cool(("hosts", k), 300, "high" if lvl == "bad" else "warn",
+                           f"hosts dosyasına kayıt eklendi{when}: {k} — {why}", name="hosts")
     if len(risky) > 10:
         MON.add_alert(("hosts", "çok", len(risky), risky[10]), "warn",
                       f"hosts dosyasına {len(risky) - 10} şüpheli kayıt daha eklendi{when}; Güvenlik Duvarı sayfasındaki listeye bakın",
@@ -4242,7 +4337,9 @@ def _persist_watch_loop():
             if prev is not None:
                 alerts, events = persist.diff(prev, cur, _cmd_suspicious, closed)
                 for key, lvl, msg, name in alerts:
-                    MON.add_alert(key, lvl, msg, name=name)
+                    # karşılaştırma yalnızca değişiklik anında uyarı üretir; kısa bekleme süresi, silinip yeniden eklenen
+                    # kaydın (zararlı kendini geri yazdı) yeniden uyarılmasını sağlar
+                    MON.add_alert_cool(key, 300, lvl, msg, name=name)
                 for lvl, msg in events:
                     MON.add_event("persist", lvl, msg)
             PWATCH["snap"] = {**(prev or {}), **cur}       # okunamayan kategori eski hâliyle kalır
@@ -4260,7 +4357,7 @@ def _persist_watch_loop():
                 if PWATCH["certs"] is not None:
                     alerts, events = certwatch.diff(PWATCH["certs"], certs, closed)
                     for key, lvl, msg in alerts:
-                        MON.add_alert(key, lvl, msg, name="kök sertifika")
+                        MON.add_alert_cool(key, 300, lvl, msg, name="kök sertifika")
                     for lvl, msg in events:
                         MON.add_event("persist", lvl, msg)
                 PWATCH["certs"] = certs
@@ -4349,7 +4446,7 @@ def _hosts_change(fn, what):
                                           f"koruyor olabilir): {e.strerror or e}"}
         PWATCH["hosts"] = hostsfile.foreign_keys(hostsfile.parse(new))     # kendi değişikliğimiz uyarı üretmesin
     try:
-        subprocess.run(["ipconfig", "/flushdns"], capture_output=True, creationflags=CREATE_NO_WINDOW, timeout=15)
+        subprocess.run([syspath.exe("ipconfig.exe"), "/flushdns"], capture_output=True, creationflags=CREATE_NO_WINDOW, timeout=15)
     except Exception:
         pass
     CACHE["security"].t = 0
@@ -4586,12 +4683,14 @@ def _ransom_suspect():
         pr = procs.get(r["pid"]) or {}
         name = (pr.get("name") or r["app"] or "").lower()
         if r["pid"] not in (0, 4, os.getpid()) and name not in RANSOM_IGNORE and r["type"] not in (3, 1000):
-            return {"pid": r["pid"], "name": pr.get("name") or r["app"], "exe": pr.get("exe", ""), "how": "değişen dosyaları tutuyor"}
+            return {"pid": r["pid"], "name": pr.get("name") or r["app"], "exe": pr.get("exe", ""),
+                    "how": "değişen dosyaları şu an açık tutuyor", "strong": True}
     cands = [p for p in procs.values() if p["name"].lower() not in RANSOM_IGNORE and p["pid"] not in (0, 4, os.getpid())
              and p["name"].lower() not in PROTECTED]
     top = max(cands, key=lambda p: p.get("io", 0), default=None)
     if top and top.get("io", 0) > 512 * 1024:
-        return {"pid": top["pid"], "name": top["name"], "exe": top.get("exe", ""), "how": "şu an en çok disk kullanan program"}
+        return {"pid": top["pid"], "name": top["name"], "exe": top.get("exe", ""),
+                "how": "şu an en çok disk kullanan program; yalnızca tahmin", "strong": False}
     return None
 
 
@@ -4600,24 +4699,29 @@ def _ransom_check():
     if not v:
         return None
     sus = _ransom_suspect()
+    # Otomatik askıya alma yalnızca güçlü kanıtla: işlem değişen dosyaları açık tutuyor VE geçerli imzası yok.
+    # "En çok disk kullanan" tahmini ya da imzalı bir program (Word, fotoğraf düzenleyici) asla otomatik askıya alınmaz.
+    sig = sig_of(sus["exe"]) if sus and sus.get("exe") else None
+    will = bool(v["level"] == "high" and sus and sus.get("strong") and SETTINGS.get("ransom_suspend")
+                and sig and sig.get("s") != "Valid"
+                and sus["name"].lower() not in NO_AUTO_SUSPEND and sus["name"].lower() not in PROTECTED)
+    who = (f" Olası sorumlu: {sus['name']} (PID {sus['pid']}; {sus['how']})." if sus else " Sorumlu işlem belirlenemedi.")
+    act = (" İşlem otomatik olarak askıya alındı; işlem ayrıntısından sonlandırabilir ya da devam ettirebilirsiniz." if will else
+           " Tanımıyorsanız hemen askıya alın ya da sonlandırın ve interneti kesin." if v["level"] == "high" else
+           " Bir eşitleme / yedekleme / toplu düzenleme işiyse bu uyarıyı susturabilirsiniz.")
+    msg = (("FİDYE YAZILIMI ŞÜPHESİ: " if v["level"] == "high" else "Kişisel klasörlerde toplu değişiklik: ") + v["text"]
+           + (f" (ör. {', '.join(v['examples'])})" if v["examples"] else "") + "." + who + act)
+    ev = MON.add_alert_cool(("ransom", v["kind"], (sus or {}).get("name", "")), 900, v["level"], msg,
+                            name=(sus or {}).get("name") or "fidye", pid=(sus or {}).get("pid"))
     suspended = False
-    if (v["level"] == "high" and sus and SETTINGS.get("ransom_suspend") and sus["name"].lower() not in NO_AUTO_SUSPEND
-            and sus["name"].lower() not in PROTECTED):
+    if ev and will:            # yalnızca uyarı gerçekten üretildiyse (susturulmamış, bekleme süresinde değil)
         try:
             psutil.Process(sus["pid"]).suspend()
             suspended = True
             MON.add_event("action", "warn", f"Fidye yazılımı şüphesiyle askıya alındı: {sus['name']} (PID {sus['pid']})",
                           pid=sus["pid"], name=sus["name"])
-        except psutil.Error:
-            pass
-    who = (f" Olası sorumlu: {sus['name']} (PID {sus['pid']}, {sus['how']})." if sus else " Sorumlu işlem belirlenemedi.")
-    act = (" İşlem otomatik olarak askıya alındı; işlem ayrıntısından sonlandırabilir ya da devam ettirebilirsiniz." if suspended else
-           " Tanımıyorsanız hemen askıya alın ya da sonlandırın ve interneti kesin." if v["level"] == "high" else
-           " Bir eşitleme / yedekleme programıysa bu uyarıyı susturabilirsiniz.")
-    msg = (("FİDYE YAZILIMI ŞÜPHESİ: " if v["level"] == "high" else "Kişisel klasörlerde toplu değişiklik: ") + v["text"]
-           + (f" (ör. {', '.join(v['examples'])})" if v["examples"] else "") + "." + who + act)
-    MON.add_alert_cool(("ransom", v["kind"], (sus or {}).get("name", "")), 900, v["level"], msg,
-                       name=(sus or {}).get("name") or "fidye", pid=(sus or {}).get("pid"))
+        except psutil.Error as e:
+            MON.add_event("action", "warn", f"Şüpheli işlem askıya alınamadı: {sus['name']} (PID {sus['pid']}): {e}")
     RANSOM["last"] = {"t": time.time(), "level": v["level"], "text": v["text"], "suspect": sus, "suspended": suspended}
     RANSOM["det"].reset()
     return RANSOM["last"]
@@ -4649,14 +4753,14 @@ import lockfile   # noqa: E402
 
 
 def _lock_protected():
-    return [APP_DIR, sys.executable if FROZEN else SCRIPT_DIR]
+    return [APP_DIR, sys.executable if FROZEN else SCRIPT_DIR, os.path.dirname(_PIN_ADMIN)]
 
 
 def _lock_info(path):
     why = lockfile.refusal(path, _lock_protected())
     if why:
         return None, why
-    path = os.path.abspath(path)
+    path = lockfile.resolve(path)             # işlem, denetlenen gerçek yol üzerinde yapılır
     if not os.path.exists(path):
         return None, "Böyle bir dosya ya da klasör yok"
     files, cut = lockfile.files_under(path)
@@ -4742,21 +4846,24 @@ def gateways():
         timeout=30)
 
 
-CACHE["gateways"] = Cached(gateways, 60)
+CACHE["gateways"] = Cached(gateways, 120)
 CACHE["wifi"] = Cached(lanwatch.wifi_status, 60)
 
 
-def _profiles():
-    """-> ({arayüz: 'Public'|'Private'|...}, {arayüz: ağın adı})"""
-    rows, _ = CACHE["net_profiles"].get()
+def _profiles(fresh=True):
+    """-> ({arayüz: 'Public'|'Private'|...}, {arayüz: ağın adı}). fresh=False: önbellekteki değeri süresine bakmadan kullan
+    (arka plan izleyicisi her turda PowerShell başlatmasın; ağ değişince izleyici kendisi tazeler)."""
+    c = CACHE["net_profiles"]
+    rows = c.get()[0] if fresh or c.v is None else c.v
     return ({r.get("alias"): r.get("cat", "") for r in rows or []}, {r.get("alias"): r.get("name", "") for r in rows or []})
 
 
-def _net_key(nic):
-    """Ağı tanımlayan anahtar: "ağ adı|yönlendiricinin MAC adresi" (ikisi de bilinmiyorsa '')."""
-    _, names = _profiles()
-    gws, _ = CACHE["gateways"].get()
-    nb, _ = CACHE["neighbors"].get()
+def _net_key(nic, fresh=True):
+    """Ağı tanımlayan anahtar: "ağ adı|yönlendiricinin MAC adresi" (ikisi de bilinmiyorsa '').
+    fresh=False: önbellekteki değerleri kullan (arka plan izleyicisi PowerShell başlatmasın)."""
+    _, names = _profiles(fresh)
+    gws = CACHE["gateways"].get()[0] if fresh or CACHE["gateways"].v is None else CACHE["gateways"].v
+    nb = CACHE["neighbors"].get()[0] if fresh or CACHE["neighbors"].v is None else CACHE["neighbors"].v
     gw = next((g.get("ip") for g in gws or [] if g.get("nic") == nic), None)
     mac = next((lanwatch.norm_mac(n.get("mac")) for n in nb or [] if n.get("nic") == nic and n.get("ip") == gw), "")
     name = names.get(nic, "")
@@ -4797,32 +4904,57 @@ def _new_device_alert(mac, ip):
     MON.add_alert(("lan", mac), "warn",
                   f"Yerel ağda yeni cihaz göründü: {ip} ({mac}" + (f", {vendor}" if vendor else "") + ")" +
                   (" - rastgele (özel) MAC adresi kullanıyor; büyük olasılıkla bir telefon ya da tablet" if lanwatch.is_random_mac(mac) else "") +
-                  ". Tanıyorsanız Ağ sayfasında “Bildiğim cihaz” olarak işaretleyebilirsiniz.", name="yerel ağ")
+                  ". Tanıyorsanız Ağ sayfasında “Bildiğim cihaz” olarak işaretleyebilirsiniz.", name="yerel ağ", rip=ip)
 
 
 def _lan_watch():
-    t0, seeding, n = time.time(), not LANINV.seeded, 0
+    n = 0
+    last_sig, last_macs = None, None
     while True:
         try:
             nb, err = CACHE["neighbors"].get(True)
             if nb or not err:
+                # Ağ geçidi ve ağ adı PowerShell ile okunur (saniyeler sürer): yalnızca ağ değiştiğinde (yerel adresler
+                # ya da ağ geçidinin MAC'i değişince) ve 15 dakikada bir tazelenir. MAC değişikliğinde karar vermeden
+                # önce tazelemek, başka bir ağa geçişte eski ağ adıyla yanlış "ağ geçidi değişti" uyarısını da önler.
+                gwc = CACHE["gateways"]
+                sig = tuple(sorted(_ifaces()))
+                macs = {(x.get("nic"), x.get("ip")): x.get("mac") for x in nb or []
+                        if any(g.get("nic") == x.get("nic") and g.get("ip") == x.get("ip") for g in gwc.v or [])}
+                # MAC "değişti" sayılması için aynı ağ geçidinin önceki ve şimdiki MAC'i bilinmeli ve farklı olmalı
+                # (ARP kaydının geçici olarak kaybolması tazeleme gerektirmez).
+                moved = any(k in macs and macs[k] != m for k, m in (last_macs or {}).items())
+                if sig != last_sig or gwc.v is None or time.time() - gwc.t > 900 or moved:
+                    gwc.get(True)
+                    CACHE["net_profiles"].get(True)
+                last_sig, last_macs = sig, {**(last_macs or {}), **macs}
+                gws = gwc.v or []
+                cats, names = _profiles(False)
+                now = time.time()
+                for g in gws:                       # bu ağa ilk kez bağlanıldıysa "ilk görülme" şimdi başlar
+                    LANINV.net_first(_net_key(g.get("nic"), False) or f"?|{g.get('nic')}", now)
                 new = LANINV.observe(_lan_seen(nb))
-                if seeding:                         # ilk kurulum: ARP önbelleği ısınana kadar sessiz referans
-                    if time.time() - t0 >= 180:
-                        seeding, LANINV.seeded = False, True
-                else:
-                    for mac in new:
-                        _new_device_alert(mac, (LANINV.devices.get(mac) or {}).get("ip", ""))
+                for mac in new:
+                    d = LANINV.devices.get(mac) or {}
+                    nic = d.get("nic", "")
+                    key = _net_key(nic, False)
+                    # Ağa bağlandıktan sonraki ilk 3 dakika sessiz referanstır (ARP tablosu yeni doluyor).
+                    if now - LANINV.net_first(key or f"?|{nic}", now) < 180:
+                        continue
+                    # Yalnızca kendi ağınızda uyarılır: Windows'un Özel / Etki alanı saydığı ya da "Bu benim ağım"
+                    # dediğiniz ağ. Kafe / otel ağındaki her yabancı cihaz için uyarı üretmek anlamsızdır.
+                    if not (cats.get(nic) in lanwatch.OWN_CATS or (key and key in LANINV.trusted)):
+                        continue
+                    _new_device_alert(mac, d.get("ip", ""))
                 n += 1
-                if new or n % 10 == 0 or not seeding and not LANINV.seeded:
+                if new or n % 10 == 0 or not LANINV.seeded:
+                    LANINV.seeded = True
                     LANINV.save()
-                gws, _ = CACHE["gateways"].get()
-                _, names = _profiles()
-                issues = lanwatch.check_gateways(LANINV, gws or [], nb or [], lambda nic: names.get(nic, ""))
-                for key, lvl, msg in issues:
+                issues = lanwatch.check_gateways(LANINV, gws, nb or [], lambda nic: names.get(nic, ""))
+                for key, lvl, msg, _ip in issues:
                     MON.add_alert_cool(key, 6 * 3600, lvl, msg, name="ağ geçidi")
                 with _lan_lock:
-                    LAN["arp"] = [{"t": time.time(), "level": lvl, "msg": msg} for _, lvl, msg in issues] or \
+                    LAN["arp"] = [{"t": time.time(), "level": lvl, "msg": msg, "ip": ip} for _, lvl, msg, ip in issues] or \
                         [x for x in LAN["arp"] if time.time() - x["t"] < 3600]
         except Exception:
             traceback.print_exc()
@@ -4835,7 +4967,10 @@ def _upnp_check():
         LAN.update(router=r["router"], upnp=r["mappings"], upnp_err=r["error"], upnp_t=time.time())
     if r["router"] and not r["error"]:
         keys = [lanwatch.mapping_key(m) for m in r["mappings"]]
-        prev = LANINV.upnp
+        # Referans yönlendiriciye özeldir: başka bir ağa geçince oradaki mevcut kayıtlar "yeni açıldı" sayılmaz.
+        gwmac = next((lanwatch.norm_mac(n.get("mac")) for n in CACHE["neighbors"].v or [] if n.get("ip") == r["router"]), "")
+        router = f'{r["router"]}|{gwmac}'
+        prev = LANINV.upnp["keys"] if LANINV.upnp and LANINV.upnp.get("router") in (router, "") else None
         if prev is not None:
             fresh = [m for m in r["mappings"] if lanwatch.mapping_key(m) not in prev]
             for m in fresh[:5]:
@@ -4846,7 +4981,7 @@ def _upnp_check():
                               + (f" ({who})" if who else "") + (f' “{m["desc"]}”' if m["desc"] else "")
                               + ". Bu cihaz artık internetten doğrudan erişilebilir; siz açmadıysanız yönlendiricide UPnP'yi kapatmayı düşünün.",
                               name="UPnP")
-        LANINV.upnp = keys
+        LANINV.upnp = {"router": router, "keys": keys}
         LANINV.save()
     return r
 
@@ -4993,7 +5128,7 @@ GET_ROUTES = {
     "/api/network": api_network, "/api/security": api_security, "/api/scan": api_scan_status,
     "/api/drives": api_drives, "/api/token": lambda q: {"token": TOKEN}, "/api/ping": lambda q: {"app": "gozcu"}, "/api/tray": lambda q: {"on": TRAY is not None, "ok": bool(TRAY and TRAY.ok), "status": TRAY.status if TRAY else "kapalı", "tip": tray_tip()}, "/api/suppress": api_suppress, "/api/trustports": api_trustports, "/api/alerts": api_alerts, "/api/alerthistory": api_alerthistory, "/api/autostart": api_autostart, "/api/baseline": api_baseline,
     "/api/cleanup": api_cleanup,
-    "/api/settings": api_settings, "/api/lan": api_lan, "/api/addr": api_addr, "/api/prochist": api_prochist, "/api/summary": api_summary, "/api/hosts": api_hosts, "/api/reshist": api_reshist, "/api/version": api_version, "/api/geo": api_geo,
+    "/api/settings": api_settings, "/api/log": lambda q: api_log(q), "/api/lan": api_lan, "/api/addr": api_addr, "/api/prochist": api_prochist, "/api/summary": api_summary, "/api/hosts": api_hosts, "/api/reshist": api_reshist, "/api/version": api_version, "/api/geo": api_geo,
     "/api/thermal": lambda q: THERMAL.summary(points=int((q.get("points") or ["720"])[0])) if THERMAL is not None else {"status": "yok"},
 }
 POST_ROUTES = {
@@ -5093,6 +5228,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.send(404, b"not found", "text/plain")
 
     def do_GET(self):
+        if self.headers.get("Content-Length") or self.headers.get("Transfer-Encoding"):
+            self.close_connection = True          # gövdeli GET: gövde okunmaz, bağlantı yeniden kullanılmaz
         if not self.host_ok():
             return self.send(403, b"forbidden", "text/plain")
         u = urlparse(self.path)
@@ -5128,7 +5265,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         # govdeyi her durumda oku; okunmazsa keep-alive baglantidaki sonraki istek bozulur
-        n = min(int(self.headers.get("Content-Length", 0) or 0), 1024 * 1024)
+        try:
+            n = int(self.headers.get("Content-Length", 0) or 0)
+        except ValueError:
+            n = -1
+        if n < 0 or n > 1024 * 1024 or self.headers.get("Transfer-Encoding"):
+            # Gövdenin okunmayan kısmı aynı bağlantıda yeni bir istek gibi yorumlanırdı (istek kaçırma): bağlantıyı kapat.
+            self.close_connection = True
+            return self.send(413 if n > 0 else 400, b"bad request", "text/plain")
         raw = self.rfile.read(n) if n else b""
         if not self.host_ok():
             return self.send(403, b"forbidden", "text/plain")
@@ -5174,6 +5318,57 @@ class Server(ThreadingHTTPServer):
         super().server_bind()
 
 
+# ---- Hata günlüğü: Gozcu.exe'nin konsolu yoktur; arka plan izleyicilerindeki hatalar yoksa hiçbir yere yazılmaz
+LOG_FILE = os.path.join(APP_DIR, "gozcu.log")
+LOG_MAX = 1024 * 1024
+
+
+class _LogFile:
+    """stderr / stdout yerine geçer: her satırı zaman damgasıyla gozcu.log'a ekler; dosya 1 MB'ı geçince son kısmı tutulur."""
+
+    def __init__(self, path):
+        self.path, self.lock, self.buf = path, threading.Lock(), ""
+        try:
+            if os.path.getsize(path) > LOG_MAX:
+                with open(path, "rb") as f:
+                    f.seek(-LOG_MAX // 4, os.SEEK_END)
+                    tail = f.read()
+                with open(path, "wb") as f:
+                    f.write(tail[tail.find(b"\n") + 1:])
+        except OSError:
+            pass
+
+    def write(self, text):
+        with self.lock:
+            self.buf += str(text)
+            if "\n" not in self.buf:
+                return
+            lines, self.buf = self.buf.rsplit("\n", 1)
+            stamp = time.strftime("%Y-%m-%d %H:%M:%S ")
+            try:
+                with open(self.path, "a", encoding="utf-8", errors="replace") as f:
+                    f.write("".join(stamp + ln + "\n" for ln in lines.split("\n")))
+            except OSError:
+                pass
+
+    def flush(self):
+        pass
+
+
+def api_log(q):
+    """Hata günlüğünün son satırları (sorun giderme için; yalnızca bu bilgisayarda durur)."""
+    try:
+        with open(LOG_FILE, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - 64 * 1024))
+            text = f.read().decode("utf-8", "replace")
+        lines = text.splitlines()[-300:]
+    except OSError:
+        lines, size = [], 0
+    return {"lines": lines, "size": size, "path": LOG_FILE, "console": not FROZEN}
+
+
 def port_free(port):
     """0.0.0.0 veya 127.0.0.1 uzerinde baska bir dinleyici var mi?"""
     for c in psutil.net_connections("tcp"):
@@ -5192,10 +5387,17 @@ def main():
     if "--reset-pin" in sys.argv:      # unutulan PIN: yönetici komut satırından  Gozcu.exe --reset-pin
         try:
             AUTH.reset()
-            print("Panel PIN'i kaldırıldı. Çalışan Gözcü varsa yeniden başlatın.")
+            print("Panel PIN'i kaldırıldı. Çalışan Gözcü birkaç saniye içinde kilidi kaldırır.")
         except OSError as e:
             print(f"PIN kaldırılamadı ({e}). Yönetici olarak çalıştırın.")
         return
+    if FROZEN or "--log" in sys.argv:      # konsolsuz exe: hatalar gozcu.log'a
+        sys.stderr = sys.stdout = _LogFile(LOG_FILE)
+        print(f"Gözcü {VERSION} başladı ({'yönetici' if ADMIN else 'standart kullanıcı'})")
+    try:      # eski kurulumların zamanlanmış görevi çalışma klasörü olarak veri klasörünü verir: System32'ye geç
+        os.chdir(syspath.SYS32)
+    except OSError:
+        pass
     no_browser = "--no-browser" in sys.argv
     wait = "--wait-port" in sys.argv
     if not wait and "--port" not in sys.argv:

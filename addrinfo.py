@@ -24,6 +24,7 @@ import urllib.parse
 import urllib.request
 
 import hostsfile
+import syspath
 
 RDAP = "https://rdap.org/{kind}/{value}"
 CREATE_NO_WINDOW = 0x08000000
@@ -228,7 +229,7 @@ def tls_cert(kind, value, port=443, timeout=7, verify_chain=None, now=None):
 # ---- ping / rota izleme (Windows komutları; hedef doğrulanmış IP ya da alan adıdır)
 def _run(args, timeout):
     try:
-        r = subprocess.run(args, capture_output=True, timeout=timeout,
+        r = subprocess.run(args, capture_output=True, timeout=timeout, cwd=syspath.SYS32,
                            creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)
     except subprocess.TimeoutExpired as e:
         out = e.stdout or b""
@@ -248,11 +249,11 @@ def _decode(raw):
 
 
 def ping(value, runner=_run):
-    return runner(["ping", "-n", "4", "-w", "1500", value], 25)[-4000:]
+    return runner([syspath.exe("PING.EXE"), "-n", "4", "-w", "1500", value], 25)[-4000:]
 
 
 def traceroute(value, runner=_run):
-    return runner(["tracert", "-d", "-h", "15", "-w", "700", value], 55)[-6000:]
+    return runner([syspath.exe("TRACERT.EXE"), "-d", "-h", "15", "-w", "700", value], 55)[-6000:]
 
 
 def reputation_links(kind, value):

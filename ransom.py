@@ -7,7 +7,7 @@ Windows'un klasör değişikliği bildirimiyle (ReadDirectoryChangesW) izlenir. 
   - belgelerin uzantısı topluca değişiyorsa (rapor.docx -> rapor.docx.kilitli)               -> yüksek öncelik
   - klasörlere fidye notu bırakılıyorsa (README_DECRYPT.txt, HOW_TO_RECOVER...)            -> yüksek öncelik
   - belgeler silinirken aynı anda tanımadık uzantılı dosyalar oluşuyorsa (şifreli kopyalar)   -> yüksek öncelik
-  - çok sayıda belge değiştiriliyorsa                                                       -> uyarı
+  - çok sayıda belge değiştiriliyorsa ya da değişiklikler izlenemeyecek kadar hızlıysa       -> uyarı
 
 Klasör bildirimleri işlemi söylemez; sorumlu işlem, değişen dosyaları o an tutan programlardan (Restart Manager) ya da
 en çok disk kullanan programdan tahmin edilir (sysdash.py). İsteğe bağlı otomatik askıya alma varsayılan olarak kapalıdır.
@@ -24,7 +24,8 @@ from ctypes import wintypes as W
 WINDOW = 60
 EXT_CHANGE_HIGH = 20          # 60 sn'de uzantısı değişen belge
 NOTE_HIGH = 3                 # 60 sn'de oluşan fidye notu
-SWAP_HIGH = 40                # 60 sn'de silinen belge VE oluşan tanımadık uzantılı dosya
+SWAP_HIGH = 20                # 60 sn'de silinen belge + adı eşleşen tanımadık uzantılı yeni dosya
+OVERFLOW_WARN = 3             # 60 sn'de bildirim arabelleğinin taşma sayısı
 MASS_MOD_WARN = 150           # 60 sn'de değiştirilen farklı belge
 
 DOC_EXTS = {".doc", ".docx", ".docm", ".xls", ".xlsx", ".xlsm", ".ppt", ".pptx", ".pdf", ".txt", ".rtf", ".odt", ".ods",
@@ -61,7 +62,14 @@ def is_note(path):
 
 
 class Detector:
-    """Son WINDOW saniyedeki dosya olaylarından örüntü çıkarır. Yalnızca sayar; dosya içeriğine bakmaz."""
+    """Son WINDOW saniyedeki dosya olaylarından örüntü çıkarır. Yalnızca sayar; dosya içeriğine bakmaz.
+
+    Gündelik toplu işlemler bilerek dışarıda tutulur:
+      - .jpg -> .jpeg gibi bir belge uzantısından ötekine yeniden adlandırma sayılmaz;
+      - yeni oluşturulan dosyanın ardından gelen "değişti" olayı sayılmaz (kopyalama, arşiv açma, fotoğraf aktarma);
+      - "silinen belge + tanımadık uzantılı yeni dosya" yalnızca adlar eşleşiyorsa sayılır (rapor.docx -> rapor.docx.xyz);
+      - fidye notu yalnızca aynı adla en az üç ayrı klasörde belirirse sayılır.
+    """
 
     def __init__(self, window=WINDOW, clock=time.time):
         self.window, self.clock = window, clock
@@ -71,48 +79,76 @@ class Detector:
         self.removed_docs = deque()    # (t, yol)
         self.added_odd = deque()       # (t, yol)  tanımadık uzantılı yeni dosya
         self.modified = deque()        # (t, yol)
+        self.overflows = deque()       # (t,) bildirim arabelleği taştı: olaylar yetişemeyecek kadar hızlı
+        self.created = {}              # yol -> t  (pencere içinde oluşturulanlar)
         self.recent = deque(maxlen=50)  # son değişen belge yolları (sorumluyu bulmak için)
-        self._old = None               # yeniden adlandırmanın eski adı
+        self._old = {}                 # izleyici (iş parçacığı) -> yeniden adlandırmanın eski adı
 
     def _trim(self, now):
         lo = now - self.window
-        for q in (self.ext_changes, self.notes, self.removed_docs, self.added_odd, self.modified):
+        for q in (self.ext_changes, self.notes, self.removed_docs, self.added_odd, self.modified, self.overflows):
             while q and q[0][0] < lo:
                 q.popleft()
+        if len(self.created) > 2000 or (self.created and now - min(self.created.values()) > 2 * self.window):
+            self.created = {p: t for p, t in self.created.items() if t >= lo}
 
-    def feed(self, action, path, t=None):
-        """action: 1 eklendi, 2 silindi, 3 değişti, 4 yeniden adlandırma (eski ad), 5 yeniden adlandırma (yeni ad)"""
+    def feed(self, action, path, t=None, src=None):
+        """action: 0 arabellek taştı, 1 eklendi, 2 silindi, 3 değişti, 4 yeniden adlandırma (eski ad), 5 (yeni ad).
+        src: olayın geldiği izleyici; eski/yeni ad çiftleri izleyici başına eşleştirilir (varsayılan: çağıran iş parçacığı)."""
         t = t or self.clock()
-        if skipped(path):
-            if action == 4:
-                self._old = None
-            return
+        src = threading.get_ident() if src is None else src
         with self.lock:
+            if action == 0:
+                self.overflows.append((t, path))
+                return
+            if skipped(path):
+                if action == 4:
+                    self._old.pop(src, None)
+                return
             if action == 4:
-                self._old = path
+                self._old[src] = path
                 return
             if action == 5:
-                old, self._old = self._old, None
+                old = self._old.pop(src, None)
                 if old and is_doc(old):
                     new_ext, old_ext = ext_of(path), ext_of(old)
-                    if new_ext != old_ext and new_ext not in BENIGN_EXTS and not os.path.basename(path).startswith("~"):
+                    # belge uzantısından başka bir belge uzantısına (jpg -> jpeg) ya da geçici ada geçiş olağandır
+                    if (new_ext != old_ext and new_ext not in BENIGN_EXTS and new_ext not in DOC_EXTS
+                            and not os.path.basename(path).startswith("~")):
                         self.ext_changes.append((t, old, path))
                         self.recent.append(path)
                 if is_note(path):
                     self.notes.append((t, path))
                 return
             if action == 1:
+                self.created[path] = t
                 if is_note(path):
                     self.notes.append((t, path))
                 elif not is_doc(path) and ext_of(path) not in BENIGN_EXTS and ext_of(path):
                     self.added_odd.append((t, path))
-                    self.recent.append(path)
             elif action == 2 and is_doc(path):
                 self.removed_docs.append((t, path))
             elif action == 3 and is_doc(path):
+                if t - self.created.get(path, -1e18) <= self.window:
+                    return                    # yeni oluşturulan dosyanın ilk yazımı: kopyalama / arşiv açma
                 if not self.modified or self.modified[-1][1] != path:
                     self.modified.append((t, path))
                 self.recent.append(path)
+
+    def _swaps(self):
+        """Silinen belgelerle adı eşleşen, tanımadık uzantılı yeni dosyalar (şifreli kopyalar)."""
+        gone_full, gone_stem = set(), set()
+        for _, p in self.removed_docs:
+            d, base = os.path.split(p.lower())
+            gone_full.add((d, base))
+            gone_stem.add((d, os.path.splitext(base)[0]))
+        out = []
+        for _, p in self.added_odd:
+            d, base = os.path.split(p.lower())
+            stem = os.path.splitext(base)[0]
+            if (d, stem) in gone_full or (d, stem) in gone_stem:
+                out.append(p)
+        return out
 
     def verdict(self, now=None):
         """-> None ya da {"level", "kind", "count", "examples", "text"}"""
@@ -123,20 +159,28 @@ class Detector:
                 ex = [f"{os.path.basename(o)} → {os.path.basename(n)}" for _, o, n in list(self.ext_changes)[-3:]]
                 return {"level": "high", "kind": "ext", "count": len(self.ext_changes), "examples": ex,
                         "text": f"Son {self.window} saniyede {len(self.ext_changes)} belgenin uzantısı değişti"}
-            if len(self.notes) >= NOTE_HIGH:
-                ex = [os.path.basename(p) for _, p in list(self.notes)[-3:]]
-                return {"level": "high", "kind": "note", "count": len(self.notes), "examples": ex,
-                        "text": f"Klasörlere fidye notuna benzeyen {len(self.notes)} dosya bırakıldı"}
-            if len(self.removed_docs) >= SWAP_HIGH and len(self.added_odd) >= SWAP_HIGH:
-                ex = [os.path.basename(p) for _, p in list(self.added_odd)[-3:]]
-                return {"level": "high", "kind": "swap", "count": len(self.removed_docs), "examples": ex,
-                        "text": f"Son {self.window} saniyede {len(self.removed_docs)} belge silindi ve yerine "
-                                f"{len(self.added_odd)} tanımadık uzantılı dosya oluştu"}
+            dirs = {}
+            for _, p in self.notes:
+                dirs.setdefault(os.path.basename(p).lower(), set()).add(os.path.dirname(p).lower())
+            name, where = max(dirs.items(), key=lambda kv: len(kv[1]), default=("", set()))
+            if len(where) >= NOTE_HIGH:
+                return {"level": "high", "kind": "note", "count": len(where), "examples": [name],
+                        "text": f"{len(where)} ayrı klasöre aynı adla fidye notuna benzeyen bir dosya bırakıldı"}
+            swaps = self._swaps()
+            if len(swaps) >= SWAP_HIGH:
+                ex = [os.path.basename(p) for p in swaps[-3:]]
+                return {"level": "high", "kind": "swap", "count": len(swaps), "examples": ex,
+                        "text": f"Son {self.window} saniyede {len(swaps)} belge silindi ve yerlerine tanımadık uzantılı "
+                                f"kopyaları oluştu"}
             distinct = len({p for _, p in self.modified})
             if distinct >= MASS_MOD_WARN:
                 ex = [os.path.basename(p) for _, p in list(self.modified)[-3:]]
                 return {"level": "warn", "kind": "mass", "count": distinct, "examples": ex,
                         "text": f"Son {self.window} saniyede {distinct} belge değiştirildi"}
+            if len(self.overflows) >= OVERFLOW_WARN:
+                where = sorted({os.path.basename(p) or p for _, p in self.overflows})
+                return {"level": "warn", "kind": "overflow", "count": len(self.overflows), "examples": where[:3],
+                        "text": "Kişisel klasörlerde tek tek izlenemeyecek kadar hızlı ve çok sayıda dosya değişiyor"}
         return None
 
     def recent_paths(self, n=20):
@@ -145,7 +189,7 @@ class Detector:
 
     def reset(self):
         with self.lock:
-            for q in (self.ext_changes, self.notes, self.removed_docs, self.added_odd, self.modified):
+            for q in (self.ext_changes, self.notes, self.removed_docs, self.added_odd, self.modified, self.overflows):
                 q.clear()
 
 
@@ -239,8 +283,12 @@ class FolderWatch(threading.Thread):
                     self.status = f"okuma hatası ({ctypes.get_last_error()})"
                     time.sleep(5)
                     continue
-                if got.value == 0:          # arabellek taştı: çok yoğun değişiklik
+                if got.value == 0:          # arabellek taştı: olaylar okunamayacak kadar hızlı geliyor
                     self.overflows += 1
+                    try:
+                        self.callback(0, self.path)      # bu da bir sinyaldir (toplu şifreleme tam olarak böyle görünür)
+                    except Exception:
+                        pass
                     continue
                 for action, rel in parse_notify(buf, got.value):
                     try:

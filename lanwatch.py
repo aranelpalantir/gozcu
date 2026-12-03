@@ -34,6 +34,43 @@ OUI_MAX_BYTES = 30 * 1024 * 1024
 VIRTUAL_NIC = ("vethernet", "virtualbox", "vmware", "hyper-v", "loopback", "tailscale", "wsl", "docker", "bluetooth")
 
 
+NEIGHBOR_STATES = {0: "Unreachable", 1: "Incomplete", 2: "Probe", 3: "Delay", 4: "Stale", 5: "Reachable", 6: "Permanent"}
+
+
+class _MIB_IPNET_ROW2(ctypes.Structure):
+    _fields_ = [("addr", ctypes.c_ubyte * 28), ("ifindex", ctypes.c_ulong), ("luid", ctypes.c_ulonglong),
+                ("phys", ctypes.c_ubyte * 32), ("physlen", ctypes.c_ulong), ("state", ctypes.c_int),
+                ("flags", ctypes.c_ubyte), ("reach", ctypes.c_ulong)]
+
+
+def arp_table():
+    """IPv4 komşu (ARP) tablosu: [{"ip", "mac", "state", "nic"}]. Get-NetNeighbor ile aynı veriyi iphlpapi'den okur;
+    PowerShell başlatmak saniyeler sürdüğü için 30 sn'de bir çalışan izleyicide belirgin CPU yüküydü."""
+    ip = ctypes.WinDLL("iphlpapi")
+    ptr = ctypes.c_void_p()
+    if ip.GetIpNetTable2(2, ctypes.byref(ptr)) != 0:          # AF_INET
+        raise OSError("GetIpNetTable2 başarısız")
+    try:
+        n = ctypes.cast(ptr, ctypes.POINTER(ctypes.c_ulong)).contents.value
+        rows = ctypes.cast(ptr.value + 8, ctypes.POINTER(_MIB_IPNET_ROW2 * n)).contents if n else ()
+        alias, out = {}, []
+        for r in rows:
+            if r.state == 0 or r.physlen != 6:
+                continue
+            mac = "-".join(f"{b:02X}" for b in r.phys[:6])
+            if mac in ("00-00-00-00-00-00", "FF-FF-FF-FF-FF-FF"):
+                continue
+            if r.luid not in alias:
+                buf = ctypes.create_unicode_buffer(257)
+                luid = ctypes.c_ulonglong(r.luid)
+                alias[r.luid] = buf.value if ip.ConvertInterfaceLuidToAlias(ctypes.byref(luid), buf, 257) == 0 else str(r.ifindex)
+            out.append({"ip": socket.inet_ntoa(bytes(r.addr[4:8])), "mac": mac,
+                        "state": NEIGHBOR_STATES.get(r.state, str(r.state)), "nic": alias[r.luid]})
+        return out
+    finally:
+        ip.FreeMibTable(ptr)
+
+
 def norm_mac(mac):
     """'aa:bb:cc:dd:ee:ff' / 'AA-BB-...' -> 'AA-BB-CC-DD-EE-FF'; geçersizse ''."""
     h = re.sub(r"[^0-9A-Fa-f]", "", str(mac or ""))
@@ -146,28 +183,47 @@ class Inventory:
         self.path, self.clock = path, clock
         self.lock = threading.Lock()
         self.devices, self.gateways, self.upnp, self.seeded, self.trusted = {}, {}, None, False, set()
+        self.nets, self.dups = {}, set()      # ağ anahtarı -> ilk görülme; bilinen "aynı MAC başka adreste" imzaları
+        self._file_lock = threading.Lock()
         try:
             with open(path, "r", encoding="utf-8") as f:
                 d = json.load(f)
             self.devices = {norm_mac(k): v for k, v in (d.get("devices") or {}).items() if norm_mac(k) and isinstance(v, dict)}
             self.gateways = {k: [norm_mac(m) for m in v if norm_mac(m)] for k, v in (d.get("gateways") or {}).items() if isinstance(v, list)}
-            self.upnp = d.get("upnp") if isinstance(d.get("upnp"), list) else None
+            # {"router": ip|mac, "keys": [...]}; eski sürümler yalnızca liste yazardı (yönlendirici bilinmiyor)
+            u = d.get("upnp")
+            self.upnp = u if isinstance(u, dict) else ({"router": "", "keys": u} if isinstance(u, list) else None)
             self.seeded = bool(d.get("seeded"))
             self.trusted = {str(x) for x in d.get("trusted") or [] if isinstance(x, str)}
+            self.nets = {str(k): float(v) for k, v in (d.get("nets") or {}).items() if isinstance(v, (int, float))}
+            self.dups = {str(x) for x in d.get("dups") or [] if isinstance(x, str)}
         except (OSError, ValueError, AttributeError, TypeError):
             pass
 
     def save(self):
-        with self.lock:
-            data = {"devices": self.devices, "gateways": self.gateways, "upnp": self.upnp, "seeded": self.seeded,
-                    "trusted": sorted(self.trusted)}
+        with self.lock:           # metne çevirme kilit altında: başka iş parçacığı sözlükleri o sırada değiştirmesin
+            text = json.dumps({"devices": self.devices, "gateways": self.gateways, "upnp": self.upnp, "seeded": self.seeded,
+                               "trusted": sorted(self.trusted), "nets": self.nets, "dups": sorted(self.dups)},
+                              ensure_ascii=False)
         tmp = self.path + ".tmp"
-        try:
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False)
-            os.replace(tmp, self.path)
-        except OSError:
-            pass
+        with self._file_lock:     # aynı .tmp dosyasına iki iş parçacığı birden yazmasın
+            try:
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.write(text)
+                os.replace(tmp, self.path)
+            except OSError:
+                pass
+
+    def net_first(self, key, now=None):
+        """Bu ağın ilk görüldüğü zaman (ilk çağrıda şimdi olarak kaydedilir)."""
+        now = now or self.clock()
+        with self.lock:
+            if key not in self.nets:
+                if len(self.nets) > 300:
+                    for k in sorted(self.nets, key=self.nets.get)[:100]:
+                        del self.nets[k]
+                self.nets[key] = now
+            return self.nets[key]
 
     def observe(self, seen, now=None):
         """seen: [{"mac", "ip", "nic"}]. Envanteri günceller; daha önce hiç görülmemiş MAC'leri döndürür."""
@@ -222,7 +278,7 @@ class Inventory:
 def check_gateways(inv, gateways, arp, network_of):
     """Ağ geçidi taklidi (ARP zehirlenmesi) belirtileri.
     gateways: [{"ip", "nic"}]   arp: [{"ip", "mac", "nic"}]   network_of(nic) -> ağın adı (ör. Wi-Fi adı)
-    -> [(anahtar, düzey, ileti)]; envanterdeki ağ geçidi geçmişini günceller.
+    -> [(anahtar, düzey, ileti, ağ geçidi ip)]; envanterdeki ağ geçidi geçmişini günceller.
 
     Geçmiş listesinin ilk öğesi bu ağda ilk görülen (asıl) yönlendiricidir; son öğesi en son görülen MAC'tir.
     En son görülenden farklı ve asıl yönlendirici olmayan bir MAC'e geçiş uyarı üretir: böylece aynı saldırgan
@@ -253,15 +309,29 @@ def check_gateways(inv, gateways, arp, network_of):
                     hist[1:] = hist[1:][-5:]            # asıl yönlendirici + son 5 geçiş
                 dirty = True
         if prev is not None and prev != mac and mac != base:
-            out.append((("arp", "gwmac", key, mac), "high",
+            # Telefon erişim noktaları her seferinde rastgele MAC kullanır: bu durumda düzey düşük tutulur.
+            hotspot = is_random_mac(mac) or is_random_mac(prev)
+            out.append((("arp", "gwmac", key, mac), "warn" if hotspot else "high",
                         f"Ağ geçidinin MAC adresi değişti ({net}, {ip}): {prev} → {mac}. Aynı ağdaki bir cihaz kendini "
                         f"yönlendirici gibi tanıtıyor olabilir (ARP zehirlenmesi; trafiğiniz onun üzerinden geçer). "
-                        f"Yönlendiriciyi yeni değiştirdiyseniz bu uyarıyı yok sayabilirsiniz."))
+                        + ("Adres rastgele (özel) bir MAC: telefonla internet paylaşımı kullanıyorsanız bu olağandır."
+                           if hotspot else "Yönlendiriciyi yeni değiştirdiyseniz bu uyarıyı yok sayabilirsiniz."), ip))
         others = sorted(a.get("ip") for a in arp if a.get("nic") == nic and norm_mac(a.get("mac")) == mac and a.get("ip") != ip)
-        if others:
-            out.append((("arp", "gwdup", key, mac, others[0]), "warn",
-                        f"Ağ geçidinin MAC adresi ({mac}) aynı ağda başka bir adreste de görünüyor: {', '.join(others[:3])} ({net}). "
-                        f"Bu, ARP zehirlenmesinin tipik belirtisidir; ama bazı yönlendiriciler birden çok adres kullanır."))
+        fresh = []
+        with inv.lock:
+            for o in others:
+                sig = f"{key}|{mac}|{o}"
+                if sig not in inv.dups:
+                    inv.dups.add(sig)
+                    dirty = True
+                    if prev is not None:          # ağ ilk görüldüğünde var olanlar referanstır (tekrarlayıcı, çok adresli yönlendirici)
+                        fresh.append(o)
+            if len(inv.dups) > 500:
+                inv.dups = set(sorted(inv.dups)[-250:])
+        if fresh:
+            out.append((("arp", "gwdup", key, mac, fresh[0]), "warn",
+                        f"Ağ geçidinin MAC adresi ({mac}) aynı ağda başka bir adreste de görünmeye başladı: {', '.join(fresh[:3])} ({net}). "
+                        f"Bu, ARP zehirlenmesinin tipik belirtisidir; ama bazı yönlendiriciler ve tekrarlayıcılar birden çok adres kullanır.", ip))
     if dirty:
         inv.save()
     return out
@@ -356,10 +426,19 @@ def parse_mapping(xml_bytes):
             "remote": out.get("remotehost", ""), "lease": int(out["leaseduration"]) if out.get("leaseduration", "").isdigit() else 0}
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):          # yönlendirme izlenmez: ağdaki bir cihaz bizi başka bir adrese gönderemesin
+        return None
+
+
+# Yönlendirme izlemeyen, sistem proxy'sini kullanmayan açıcı (yalnızca yerel ağdaki yönlendiriciyle konuşulur)
+_LAN_OPENER = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}))
+
+
 def _http(url, data=None, headers=None, opener=None, timeout=5, limit=256 * 1024):
     req = urllib.request.Request(url, data=data, headers={"User-Agent": "Gozcu", **(headers or {})})
     try:
-        with (opener or urllib.request.urlopen)(req, timeout=timeout) as r:
+        with (opener or _LAN_OPENER.open)(req, timeout=timeout) as r:
             return r.read(limit)
     except urllib.error.HTTPError as e:
         return e.read(limit) if e.code == 500 else None       # SOAP hataları 500 ile gelir
@@ -511,8 +590,17 @@ def port_allowed(ip, ifaces, profile_of, trusted=lambda n: False):
         return "Geçersiz adres"
     if a.version != 4:
         return "Yalnızca IPv4 adresleri"
-    if a in ipaddress.ip_network("100.64.0.0/10"):
-        return ""
+    cgnat = ipaddress.ip_network("100.64.0.0/10")
+    if a in cgnat:
+        # Tailscale adresi: yalnızca bu bilgisayarın kendisi de o aralıkta bir adrese sahipse (Tailscale kuruluysa).
+        # Aksi hâlde 100.64/10 internet sağlayıcısının (CGNAT) başka müşterileridir.
+        for _, lip, _m in ifaces:
+            try:
+                if ipaddress.ip_address(lip) in cgnat:
+                    return ""
+            except ValueError:
+                continue
+        return "Bu adres bilgisayarınızın bağlı olduğu yerel ağlardan birinde değil"
     if not a.is_private or a.is_loopback or a.is_link_local:
         return "Yalnızca yerel ağdaki cihazların portlarına bakılır; internetteki adresler taranmaz"
     for name, lip, mask in ifaces:

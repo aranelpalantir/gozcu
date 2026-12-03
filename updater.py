@@ -19,7 +19,8 @@ PAGE = "https://github.com/{repo}/releases"
 
 def parse_version(s):
     """'v0.4.1' / '0.4.1.0' -> (0, 4, 1). Sondaki sıfırlar atılır; sayı yoksa ()."""
-    nums = [int(x) for x in re.findall(r"\d+", str(s or ""))[:4]]
+    m = re.match(r"\s*v?(\d+(?:\.\d+){0,3})", str(s or ""), re.I)      # yalnızca baştaki sayılar: "0.6.0-rc1" -> 0.6.0
+    nums = [int(x) for x in m.group(1).split(".")] if m else []
     while nums and nums[-1] == 0:
         nums.pop()
     return tuple(nums)

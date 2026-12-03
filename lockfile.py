@@ -33,31 +33,59 @@ class _RM_PROCESS_INFO(ctypes.Structure):
                 ("type", ctypes.c_int), ("status", W.ULONG), ("session", W.DWORD), ("restartable", W.BOOL)]
 
 
+def _forms(path):
+    """Yolun karşılaştırılacak biçimleri: yazıldığı hâli ve gerçek yolu (kısa 8.3 adlar, bağlantı noktaları çözülmüş)."""
+    out = [os.path.normcase(os.path.abspath(path))]
+    try:
+        real = os.path.normcase(os.path.realpath(path))
+        if real not in out:
+            out.append(real)
+    except OSError:
+        pass
+    return out
+
+
+def resolve(path):
+    """İşlemin yapılacağı gerçek yol (kısa adlar ve bağlantı noktaları çözülmüş)."""
+    try:
+        return os.path.realpath(path)
+    except OSError:
+        return os.path.abspath(path)
+
+
 def refusal(path, protected=()):
-    """Bu yol silinebilir mi? -> '' ya da nedeni. `protected`: ayrıca korunacak yollar (Gözcü'nün kendi klasörleri)."""
-    p = os.path.normcase(os.path.abspath(str(path or "")))
-    if not str(path or "").strip() or any(c in str(path) for c in "*?\"<>|"):
+    r"""Bu yol silinebilir mi? -> '' ya da nedeni. `protected`: ayrıca korunacak yollar (Gözcü'nün kendi klasörleri).
+    Denetim yolun hem yazıldığı hâline hem gerçek yoluna uygulanır: C:\PROGRA~1 gibi kısa adlar, "Documents and Settings"
+    gibi bağlantı noktaları, \\?\ ve \\sunucu\C$ biçimleri korumayı atlatamaz."""
+    raw = str(path or "").strip()
+    if not raw or any(c in raw for c in "*?\"<>|"):
         return "Geçerli bir dosya ya da klasör yolu yazın"
-    drive, rest = os.path.splitdrive(p)
-    if not drive or rest in ("", "\\", "/"):
-        return "Sürücü kökü silinemez"
+    if raw.startswith(("\\\\", "//")):
+        return "Ağ ve aygıt yolları (\\\\ ile başlayan) desteklenmez; sürücü harfiyle başlayan yolu yazın (ör. C:\\…)"
+    if ":" in raw[2:]:
+        return "Geçerli bir dosya ya da klasör yolu yazın"            # C:\x::$DATA gibi akış adları
+    forms = _forms(raw)
     env = os.environ
-    windir = os.path.normcase(env.get("SystemRoot") or r"C:\Windows")
-    guard = [windir, os.path.normcase(os.path.join(env.get("ProgramData") or r"C:\ProgramData", "Microsoft")),
-             os.path.normcase(os.path.join(env.get("ProgramFiles") or r"C:\Program Files", "WindowsApps"))]
-    for g in guard:
-        if p == g or p.startswith(g + "\\"):
+    windir = env.get("SystemRoot") or r"C:\Windows"
+    guard = [windir, os.path.join(env.get("ProgramData") or r"C:\ProgramData", "Microsoft"),
+             os.path.join(env.get("ProgramFiles") or r"C:\Program Files", "WindowsApps")]
+    exact = [os.path.dirname(os.path.normpath(env.get("USERPROFILE") or r"C:\Users\x")),      # C:\Users
+             env.get("USERPROFILE") or "", env.get("ProgramFiles") or "", env.get("ProgramFiles(x86)") or "",
+             env.get("ProgramData") or ""]
+    guard = [f for g in guard for f in _forms(g)]
+    exact = [f for e in exact if e for f in _forms(e)]
+    own = [f for g in protected for f in _forms(g)]
+    for p in forms:
+        drive, rest = os.path.splitdrive(p)
+        if not drive or drive.startswith("\\\\") or rest in ("", "\\", "/"):
+            return "Sürücü kökü silinemez"
+        if any(p == g or p.startswith(g + "\\") for g in guard):
             return "Windows'un kendi klasörlerindeki dosyalar silinmez"
-    exact = [os.path.normcase(os.path.dirname(os.path.normpath(env.get("USERPROFILE") or r"C:\Users\x"))),   # C:\Users
-             os.path.normcase(env.get("USERPROFILE") or ""), os.path.normcase(env.get("ProgramFiles") or ""),
-             os.path.normcase(env.get("ProgramFiles(x86)") or ""), os.path.normcase(env.get("ProgramData") or "")]
-    if p in [e for e in exact if e]:
-        return "Bu klasörün kendisi silinmez; içindeki belirli bir dosyayı ya da klasörü seçin"
-    if os.path.basename(p) in ("pagefile.sys", "hiberfil.sys", "swapfile.sys"):
-        return "Windows'un sistem dosyası silinmez"
-    for g in protected:
-        g = os.path.normcase(os.path.abspath(g))
-        if p == g or p.startswith(g + "\\") or g.startswith(p + "\\"):
+        if p in exact:
+            return "Bu klasörün kendisi silinmez; içindeki belirli bir dosyayı ya da klasörü seçin"
+        if os.path.basename(p) in ("pagefile.sys", "hiberfil.sys", "swapfile.sys"):
+            return "Windows'un sistem dosyası silinmez"
+        if any(p == g or p.startswith(g + "\\") or g.startswith(p + "\\") for g in own):
             return "Gözcü'nün kendi dosyaları buradan silinmez"
     return ""
 

@@ -89,15 +89,15 @@ def test_gateway_mac_change_raises_high_alert_once(tmp_path):
     assert L.check_gateways(inv, gws, arp((GW, ROUTER)), net) == []                  # ilk görülme: referans
     assert L.check_gateways(inv, gws, arp((GW, ROUTER)), net) == []
     out = L.check_gateways(inv, gws, arp((GW, ATTACKER), ("192.168.1.66", ATTACKER)), net)
-    assert {lvl for _, lvl, _ in out} == {"high", "warn"}
-    hi = [m for _, lvl, m in out if lvl == "high"][0]
+    assert {lvl for _, lvl, _, _ in out} == {"high", "warn"}
+    hi = [m for _, lvl, m, _ in out if lvl == "high"][0]
     assert ROUTER in hi and ATTACKER in hi and "Ev ağı" in hi
     again = L.check_gateways(inv, gws, arp((GW, ATTACKER)), net)
-    assert [lvl for _, lvl, _ in again] == []                                         # süren durum her turda yeniden uyarılmaz
+    assert [lvl for _, lvl, _, _ in again] == []                                         # süren durum her turda yeniden uyarılmaz
     assert L.Inventory(inv.path).gateways["Ev ağı|192.168.1.1"] == [ROUTER, ATTACKER]  # geçmiş diske yazıldı
     assert L.check_gateways(inv, gws, arp((GW, ROUTER)), net) == []                   # asıl yönlendiriciye dönüş: uyarı yok
     back = L.check_gateways(inv, gws, arp((GW, ATTACKER)), net)                      # aynı saldırgan geri geldi: yine uyarı
-    assert [lvl for _, lvl, _ in back] == ["high"] and f"{ROUTER} → {ATTACKER}" in back[0][2]
+    assert [lvl for _, lvl, _, _ in back] == ["high"] and f"{ROUTER} → {ATTACKER}" in back[0][2]
     assert inv.gateways["Ev ağı|192.168.1.1"][0] == ROUTER
 
 
@@ -267,3 +267,32 @@ def test_trusted_networks_persist(tmp_path):
     assert "Ev ağı|A0-B1-C2-D3-E4-F5" in L.Inventory(inv.path).trusted
     inv.set_trust("Ev ağı|A0-B1-C2-D3-E4-F5", False)
     assert L.Inventory(inv.path).trusted == set()
+
+
+def test_hotspot_with_random_mac_is_only_a_warning_and_existing_duplicates_are_baseline(tmp_path):
+    inv = L.Inventory(str(tmp_path / "lan.json"))
+    gws = [{"ip": GW, "nic": "Wi-Fi"}]
+    net = lambda nic: "Telefon"   # noqa: E731
+    # tekrarlayıcı: ağ ilk görüldüğünde ağ geçidinin MAC'i başka adreste de var -> referans, uyarı yok
+    assert L.check_gateways(inv, gws, arp((GW, "DA-A1-19-00-00-01"), ("192.168.1.2", "DA-A1-19-00-00-01")), net) == []
+    assert L.check_gateways(inv, gws, arp((GW, "DA-A1-19-00-00-01"), ("192.168.1.2", "DA-A1-19-00-00-01")), net) == []
+    # sonradan beliren yeni kopya uyarılır, bir kez
+    out = L.check_gateways(inv, gws, arp((GW, "DA-A1-19-00-00-01"), ("192.168.1.77", "DA-A1-19-00-00-01")), net)
+    assert [(k[1], lvl, ip) for k, lvl, _, ip in out] == [("gwdup", "warn", GW)]
+    assert L.check_gateways(inv, gws, arp((GW, "DA-A1-19-00-00-01"), ("192.168.1.77", "DA-A1-19-00-00-01")), net) == []
+    # telefon erişim noktası yeni rastgele MAC ile geldi: yüksek öncelik değil
+    out = L.check_gateways(inv, gws, arp((GW, "DA-A1-19-00-00-02")), net)
+    assert [(k[1], lvl) for k, lvl, _, _ in out] == [("gwmac", "warn")] and "internet paylaşımı" in out[0][2]
+
+
+def test_net_first_is_remembered(tmp_path):
+    inv = L.Inventory(str(tmp_path / "lan.json"), clock=lambda: 500.0)
+    assert inv.net_first("Ev|AA") == 500.0 and inv.net_first("Ev|AA", 900.0) == 500.0
+    inv.save()
+    assert L.Inventory(inv.path).net_first("Ev|AA", 999.0) == 500.0
+
+
+def test_cgnat_port_check_needs_a_local_tailscale_address():
+    no_ts = [("Wi-Fi", "192.168.1.5", "255.255.255.0")]
+    assert L.port_allowed("100.64.0.1", no_ts, lambda n: "Private") != ""          # ISS'nin CGNAT aralığı: başkasının cihazı
+    assert L.port_allowed("100.64.0.1", no_ts + [("Tailscale", "100.101.1.1", "255.192.0.0")], lambda n: "Private") == ""

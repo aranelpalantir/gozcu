@@ -33,6 +33,8 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
 - **Yönetici modu:** ağ izleme, güvenlik duvarı ve açılışta başlatma için yönetici gerekir. `Gozcu.exe`'ye sağ tıklayıp *Yönetici olarak çalıştır* deyin ya da panelde sol alttaki *Yönetici olarak yeniden başlat* düğmesini kullanın.
 - **Verileriniz:** ayarlar, yedekler ve geçmiş `%LOCALAPPDATA%\Gozcu` klasöründe durur. IP veritabanı için `geodata` klasörünü bu klasöre ya da `Gozcu.exe`'nin yanına koyun (`geodata/README.md`).
 - **Kapatmak için:** panelde sol alttaki *Gözcü'yü kapat* ya da tepsi simgesine sağ tıklayıp *Gözcü'yü kapat*.
+- **Nereye koymalı:** yönetici olarak çalıştıracaksanız `Gozcu.exe`'yi yalnızca yöneticilerin yazabildiği bir klasöre koyun (ör. `C:\Program Files\Gozcu\`);
+  herkesin yazabildiği bir klasörde durursa başka bir program dosyayı değiştirip yönetici yetkisi kazanabilir (Güvenlik Kontrolü bunu bildirir).
 - **Windows SmartScreen / antivirüs uyarısı:** exe dijital olarak **imzalı değildir**, bu yüzden SmartScreen "Windows bilgisayarınızı korudu" diyebilir (*Daha fazla bilgi → Yine de çalıştır*), bazı antivirüsler de (PyInstaller ile paketlenen, güvenlik duvarı/ağ izleyen programlarda sık görülen) yanlış alarm verebilir. Emin olmak için `Gozcu.exe.sha256` ile karşılaştırın ya da kodu inceleyip kendiniz derleyin: `build.ps1` (64-bit Python gerekir; çıktı `dist\Gozcu.exe`). Sürüm dosyaları GitHub Actions ile bu depodaki koddan derlenir.
 
 ## Sekmeler
@@ -195,7 +197,7 @@ Panel normal kullanıcıyla da çalışır; sol alttaki **“Yönetici olarak ye
 
 ## Yerel veri dosyaları (depoya girmez)
 
-`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json`, `thermal.jsonl`, `thermal_state.json`, `reshist.jsonl`, `prochist.jsonl`, `settings.json`, `persist_snapshot.json`, `pin.json`, `summary_state.json`, `lan_devices.json`, `usb_devices.json` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
+`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json`, `thermal.jsonl`, `thermal_state.json`, `reshist.jsonl`, `prochist.jsonl`, `settings.json`, `persist_snapshot.json`, `pin.json`, `summary_state.json`, `lan_devices.json`, `usb_devices.json`, `gozcu.log` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
 Hepsi yalnızca bu bilgisayarda durur. İndirdiğiniz IP veritabanları için `geodata/README.md`'ye bakın.
 
 ## Geliştirme ve testler

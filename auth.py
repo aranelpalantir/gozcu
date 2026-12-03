@@ -23,6 +23,8 @@ import subprocess
 import threading
 import time
 
+import syspath
+
 ITERATIONS = 200_000
 MIN_LEN, MAX_LEN = 4, 64
 FREE_TRIES = 5                    # bu kadar yanlış denemeden sonra bekleme başlar
@@ -49,65 +51,124 @@ def check_format(pin):
 
 
 class PinAuth:
-    def __init__(self, path, protect=False, clock=time.time):
-        self.path, self.protect, self.clock = path, protect, clock
+    """
+    path      : PIN özetinin durduğu dosya
+    protect   : klasör yalnızca yöneticilere açık tutulur (yönetici olarak çalışan Gözcü)
+    fallback  : öbür yetki düzeyinin kullandığı konum. Yönetici modunda oradaki PIN korumalı konuma taşınır; standart
+                modda korumalı konumda okunamayan bir PIN varsa panel kilitli kalır. Böylece "yönetici olarak yeniden
+                başlat" ya da tersi PIN'i sessizce devre dışı bırakmaz.
+    """
+    LOCKED = {"salt": "", "hash": "", "iter": ITERATIONS, "idle_min": IDLE_DEFAULT}     # açılamayan PIN: kilitli kal
+
+    def __init__(self, path, protect=False, clock=time.time, fallback=None):
+        self.path, self.protect, self.clock, self.fallback = path, protect, clock, fallback
         self.lock = threading.Lock()
         self.cfg = None               # {"salt", "hash", "iter", "idle_min"} ya da None (PIN kapalı)
+        self.source = None            # PIN'in okunduğu dosya
         self.sessions = {}            # oturum kimliği -> son etkinlik zamanı
         self.fails = 0
         self.locked_until = 0.0
         self.load_error = ""
+        self._gone_t = 0.0
         self._load()
 
     # ---- saklama
+    @staticmethod
+    def _read(path):
+        with open(path, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        bytes.fromhex(d["salt"])
+        if not (isinstance(d.get("hash"), str) and len(d["hash"]) == 64):
+            raise ValueError("özet biçimi")
+        return {"salt": d["salt"], "hash": d["hash"], "iter": int(d.get("iter") or ITERATIONS),
+                "idle_min": PinAuth._idle(d.get("idle_min"))}
+
     def _load(self):
-        try:
-            with open(self.path, "r", encoding="utf-8") as f:
-                d = json.load(f)
-            bytes.fromhex(d["salt"])
-            if not (isinstance(d.get("hash"), str) and len(d["hash"]) == 64):
-                raise ValueError("özet biçimi")
-            self.cfg = {"salt": d["salt"], "hash": d["hash"], "iter": int(d.get("iter") or ITERATIONS),
-                        "idle_min": self._idle(d.get("idle_min"))}
-        except FileNotFoundError:
-            self.cfg = None
-        except (OSError, ValueError, KeyError, TypeError) as e:
-            # Dosya var ama okunamıyor: PIN'i sessizce kapatmak yerine paneli kilitli tut (güvenli taraf).
-            self.cfg = {"salt": "", "hash": "", "iter": ITERATIONS, "idle_min": IDLE_DEFAULT}
-            self.load_error = f"PIN dosyası okunamadı: {e}"
+        self.cfg, self.source, self.load_error = None, None, ""
+        for path in [self.path] + ([self.fallback] if self.fallback else []):
+            try:
+                self.cfg, self.source = self._read(path), path
+                break
+            except FileNotFoundError:
+                continue
+            except PermissionError:
+                # Dosya var ama bu yetkiyle okunamıyor (PIN yönetici modunda kurulmuş): paneli açık bırakma.
+                self.cfg, self.source = dict(self.LOCKED), path
+                self.load_error = ("PIN yönetici modunda kurulmuş; bu yetki düzeyinde doğrulanamıyor. "
+                                   "Gözcü'yü yönetici olarak çalıştırın.")
+                break
+            except (OSError, ValueError, KeyError, TypeError, OverflowError) as e:
+                # Dosya var ama bozuk: PIN'i sessizce kapatmak yerine paneli kilitli tut (güvenli taraf).
+                self.cfg, self.source = dict(self.LOCKED), path
+                self.load_error = f"PIN dosyası okunamadı: {e}"
+                break
+        if self.cfg and self.cfg["salt"] and self.source == self.fallback and self.protect:
+            try:      # standart modda kurulmuş PIN: korumalı konuma taşı
+                self._save()
+                os.remove(self.fallback)
+                self.source = self.path
+            except OSError:
+                pass
+        if self.protect and os.path.isdir(os.path.dirname(self.path)):
+            self._secure_dir(os.path.dirname(self.path))
 
     @staticmethod
     def _idle(v):
         try:
             return max(IDLE_MIN, min(IDLE_MAX, int(float(v))))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return IDLE_DEFAULT
 
     def _secure_dir(self, folder):
-        """Klasöre yalnızca Yöneticiler ve SYSTEM erişsin (standart yetkili süreçler özeti okuyup silemesin)."""
-        try:
-            subprocess.run(["icacls", folder, "/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F",
-                            "/grant:r", "*S-1-5-18:(OI)(CI)F"], capture_output=True, timeout=30,
-                           creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)
-        except (OSError, subprocess.SubprocessError):
-            pass
+        """Klasörün sahibi Yöneticiler olsun ve yalnızca Yöneticiler ile SYSTEM erişsin. Her seferinde uygulanır:
+        klasörü önceden standart yetkili bir program oluşturmuşsa sahibi o olur ve izinleri geri değiştirebilirdi."""
+        icacls = os.path.join(syspath.SYS32, "icacls.exe")
+        for args in (["/setowner", "*S-1-5-32-544", "/T", "/C"],
+                     ["/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "/grant:r", "*S-1-5-18:(OI)(CI)F"]):
+            try:
+                subprocess.run([icacls, folder] + args, capture_output=True, timeout=30, cwd=syspath.SYS32,
+                               creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)
+            except (OSError, subprocess.SubprocessError):
+                pass
 
     def _save(self):
         folder = os.path.dirname(self.path)
         if self.cfg is None:
-            try:
-                os.remove(self.path)
-            except FileNotFoundError:
-                pass
+            for path in [self.path] + ([self.fallback] if self.fallback else []):
+                try:
+                    os.remove(path)
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    if path == self.path:
+                        raise
+            self.source = None
             return
-        new_dir = not os.path.isdir(folder)
         os.makedirs(folder, exist_ok=True)
-        if self.protect and new_dir:
+        if self.protect:
             self._secure_dir(folder)
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(self.cfg, f)
         os.replace(tmp, self.path)
+        self.source = self.path
+
+    def _check_removed(self):
+        """PIN dosyası silindiyse (yönetici `--reset-pin` çalıştırdı) çalışan Gözcü de PIN'i bırakır; yeniden başlatma
+        gerekmez. Korumalı konumda dosyayı yalnızca yöneticiler silebilir. En çok 5 saniyede bir bakılır."""
+        now = time.time()
+        if self.cfg is None or not self.source or now - self._gone_t < 5:
+            return
+        self._gone_t = now
+        try:
+            if os.path.exists(self.source) or not os.path.isdir(os.path.dirname(self.source)):
+                return            # klasör de yoksa / erişilemiyorsa karar verme
+        except OSError:
+            return
+        with self.lock:
+            self.cfg, self.source, self.load_error = None, None, ""
+            self.sessions.clear()
+            self.fails, self.locked_until = 0, 0.0
 
     # ---- durum
     @property
@@ -166,6 +227,7 @@ class PinAuth:
 
     def check(self, sid):
         """Oturum geçerli mi? PIN kapalıysa herkes geçer. Süreyi uzatmaz (bkz. touch)."""
+        self._check_removed()
         if not self.enabled:
             return True
         if not sid:
@@ -237,13 +299,19 @@ class PinAuth:
             return True, "", sid
 
     def reset(self):
-        """PIN'i siler (komut satırından --reset-pin; dosyayı silebilecek yetki gerekir)."""
+        """PIN'i siler (komut satırından --reset-pin). Silinemeyen bir PIN dosyası kalırsa OSError: yönetici gerekir."""
         with self.lock:
-            try:
-                os.remove(self.path)
-            except FileNotFoundError:
-                pass
-            self.cfg, self.load_error = None, ""
+            failed = None
+            for path in [self.path] + ([self.fallback] if self.fallback else []):
+                try:
+                    os.remove(path)
+                except FileNotFoundError:
+                    pass
+                except OSError as e:
+                    failed = e
+            if failed:
+                raise failed
+            self.cfg, self.source, self.load_error = None, None, ""
             self.sessions.clear()
 
 

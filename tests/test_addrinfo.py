@@ -1,6 +1,7 @@
 """Adres inceleme: hedef doğrulama, RDAP ve sertifika özetleri, sunucudaki yardımcılar (ağa çıkmadan)."""
 import io
 import json
+import os
 import time
 import urllib.error
 
@@ -109,7 +110,9 @@ def test_ping_and_trace_pass_target_as_single_argument():
         return "çıktı"
 
     assert addrinfo.ping("8.8.8.8", runner) == "çıktı" and addrinfo.traceroute("ornek.com", runner) == "çıktı"
-    assert calls[0][0] == "ping" and calls[0][-1] == "8.8.8.8" and calls[1][0] == "tracert" and calls[1][-1] == "ornek.com"
+    assert calls[0][0].lower().endswith("ping.exe") and os.path.isabs(calls[0][0]) and calls[0][-1] == "8.8.8.8"
+    assert calls[1][0].lower().endswith("tracert.exe") and os.path.isabs(calls[1][0]) and calls[1][-1] == "ornek.com"
+    assert "system32" in calls[0][0].lower()          # tam yol: çalışma klasörüne bırakılan sahte ping.exe çalışmasın
 
 
 def test_reputation_links_are_only_links():

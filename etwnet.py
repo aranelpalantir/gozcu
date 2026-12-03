@@ -167,7 +167,7 @@ def _stop_session(name):
 def cleanup_stale():
     """Cokmus/kapanmis Gozcu orneklerinden kalan ETW oturumlarini kapatir (oturum sayisi sinirli: 64)."""
     try:
-        out = subprocess.run(["logman", "query", "-ets"], capture_output=True, timeout=20,
+        out = subprocess.run([os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32", "logman.exe"), "query", "-ets"], capture_output=True, timeout=20,
                              creationflags=0x08000000).stdout.decode("oem", "replace")
     except Exception:
         return
@@ -480,6 +480,14 @@ class NetTrace:
     def host_of(self, ip):
         return self.ipname.get(ip)
 
+    def prune(self, pids):
+        """Sonlanmış işlemlerin sayaçlarını siler. Silinmezse sözlükler günlerce büyür ve aynı PID'yi alan yeni bir
+        işlem eskisinin toplamlarını (ör. "toplam yükleme") devralır."""
+        with self.lock:
+            for pid in pids:
+                self.procs.pop(pid, None)
+                self.rhist.pop(pid, None)
+
     def rate_hist(self, pid):
         with self.lock:
             h = list(self.rhist.get(pid, ()))
@@ -511,7 +519,7 @@ MIN_KNOWN_DESTS = 10              # islemin gecmisi bu kadar hedef icermiyorsa "
 NEW_PROG_LEARN = 600              # ilk calistirmadan sonra bu kadar sn "ogrenme" (yeni program uyarisi yok)
 NEW_CC_MIN = 50 * 1024            # yeni ulkeye bu kadar veri aktarilirsa uyar
 MIN_KNOWN_CC = 3                  # islemin gecmisi bu kadar ulke icermiyorsa "ogrenme" sayilir
-BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe"}
+BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "msedgewebview2.exe"}
 KEEP_DAYS = 60
 MAX_DESTS = 400
 _VER_RE = re.compile(r"\d+(?:\.\d+)*")
@@ -634,11 +642,15 @@ class NetWatch(threading.Thread):
     def save(self):
         with self.lock:
             self.flush()
+            self._prune_dead()
             for name, ips in self.session_dests.items():
                 cur = self.dests.setdefault(name, set())
-                for ip in ips:
-                    if len(cur) < MAX_DESTS:
-                        cur.add(ip)
+                new = ips - cur
+                if len(cur) + len(new) > MAX_DESTS:        # doluysa eskilerden yer aç: öğrenme hiç durmasın
+                    keep = max(0, MAX_DESTS - len(new))
+                    cur.intersection_update(list(cur)[:keep])
+                cur.update(list(new)[:MAX_DESTS])
+            self.session_dests = {}
             for name, ccs in self.session_ccs.items():
                 self.ccs.setdefault(name, set()).update(ccs)
             cutoff = time.strftime("%Y-%m-%d", time.localtime(time.time() - KEEP_DAYS * 86400))
@@ -651,6 +663,19 @@ class NetWatch(threading.Thread):
             write_json_safe(self.path, data)
         except OSError:
             pass
+
+    def _prune_dead(self):
+        """flush()'tan hemen sonra: trafiği günlük toplama işlenmiş, artık çalışmayan işlemleri unut."""
+        if not self.name_of(os.getpid()):          # işlem listesi henüz hazır değil
+            return
+        dead = [pid for pid in list(self.flushed) if pid not in (0, 4) and not self.name_of(pid)]
+        if not dead:
+            return
+        self.trace.prune(dead)
+        for pid in dead:
+            self.flushed.pop(pid, None)
+            self.names.pop(pid, None)
+            self.hi.pop(pid, None)
 
     # -- gecmis
     def flush(self):
@@ -811,9 +836,11 @@ class NetWatch(threading.Thread):
             else:
                 self.hi.pop(pid, None)
             if v[7] >= TOTAL_THR:
-                self.alert_cool(("nettotal", low), 6 * 3600, "warn",
-                                f"{name} (PID {pid}) panel açıldığından beri internete toplam {_fmt(v[7])} yükledi",
-                                pid=pid, name=name)
+                # Her katlanışta bir kez (500 MB, 1 GB, 2 GB…): 6 saatte bir sonsuza dek yinelenmesin.
+                step = int(math.log2(v[7] / TOTAL_THR))
+                self.alert(("nettotal", low, pid, step), "warn",
+                           f"{name} (PID {pid}) başladığından beri internete toplam {_fmt(v[7])} yükledi",
+                           pid=pid, name=name)
         try:
             self._novelty(flows)
         except Exception:
@@ -830,7 +857,8 @@ class NetWatch(threading.Thread):
         for (low, rip), (tx, name, pid, rport) in agg.items():
             self.session_dests.setdefault(low, set()).add(rip)
             known = self.dests.get(low)
-            if (known is not None and len(known) >= MIN_KNOWN_DESTS and rip not in known
+            # Çok sayıda adresle konuşan programlarda (bulut / CDN: yüzlerce IP) "yeni adres" anlamlı bir sinyal değildir.
+            if (known is not None and MIN_KNOWN_DESTS <= len(known) < MAX_DESTS and rip not in known
                     and tx >= NEW_DEST_MIN and low not in BROWSERS and low != "?"):
                 self.alert(("newdest", low, rip), "warn",
                            f"{name} (PID {pid}) daha önce bağlanmadığı {rip}:{rport} adresine {_fmt(tx)} veri yükledi",

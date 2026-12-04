@@ -16,7 +16,10 @@ STATUS = {"0xc000006a": "yanlış parola", "0xc0000064": "böyle bir kullanıcı
           "0xc0000072": "hesap devre dışı", "0xc000006f": "izin verilmeyen saat", "0xc0000070": "izin verilmeyen bilgisayar",
           "0xc0000193": "hesabın süresi dolmuş", "0xc0000071": "parolanın süresi dolmuş", "0xc0000133": "saat uyuşmuyor",
           "0xc000015b": "bu oturum türüne izin yok"}
-LOGON_TYPES = {2: "yerel", 3: "ağ", 7: "kilit açma", 8: "ağ (düz metin)", 10: "Uzak Masaüstü", 11: "önbellek"}
+LOGON_TYPES = {2: "klavyeden", 3: "ağ", 4: "zamanlanmış görev", 5: "hizmet", 7: "kilit açma", 8: "ağ (düz metin)",
+               9: "farklı kimlikle (runas /netonly)", 10: "Uzak Masaüstü", 11: "önbellek"}
+# eski parolayı saklamış bir görev ya da hizmet bu türlerle dener
+STORED_HINT = {4: "zamanlanmış görev", 5: "hizmet"}
 
 PS_QUERY = (
     # 4624 (başarılı oturum) dakikada onlarca kez yazılır (servisler); yalnızca Uzak Masaüstü (tür 10) ve
@@ -27,7 +30,7 @@ PS_QUERY = (
     " $x = [xml]$_.ToXml(); $d = @{}; foreach($n in $x.Event.EventData.Data){ $d[$n.Name] = $n.'#text' };"
     " [pscustomobject]@{ rid=$_.RecordId; id=$_.Id; t=[int64](($_.TimeCreated.ToUniversalTime() - [datetime]'1970-01-01').TotalSeconds);"
     " user=\"$($d.TargetUserName)\"; ip=\"$($d.IpAddress)\"; ws=\"$($d.WorkstationName)\"; lt=\"$($d.LogonType)\";"
-    " st=\"$($d.Status)\"; sub=\"$($d.SubStatus)\" } } | ConvertTo-Json -Compress")
+    " st=\"$($d.Status)\"; sub=\"$($d.SubStatus)\"; proc=\"$($d.ProcessName)\" } } | ConvertTo-Json -Compress")
 
 
 def _public(ip):
@@ -38,13 +41,36 @@ def _public(ip):
     return a.is_global and not (a.version == 4 and a in ipaddress.ip_network("100.64.0.0/10"))
 
 
+def _proc(path):
+    """Tam yoldan yalnızca dosya adı (svchost.exe); boş ya da '-' -> ''"""
+    name = str(path or "").strip().replace("/", "\\").rsplit("\\", 1)[-1]
+    return "" if name in ("", "-") else name
+
+
+def _how(fs):
+    """Denemelerin oturum türü ve süreci: 'Oturum türü: kilit açma; süreç: LogonUI.exe.'"""
+    types = sorted({f["lt"] for f in fs if f["lt"]})
+    procs = sorted({f["proc"] for f in fs if f["proc"]}, key=str.lower)
+    parts = []
+    if types:
+        parts.append("Oturum türü: " + ", ".join(f"{LOGON_TYPES.get(t, 'tür')} ({t})" for t in types[:4]))
+    if procs:
+        parts.append(("süreç: " if parts else "Süreç: ") + ", ".join(procs[:4]))
+    out = (" " + "; ".join(parts) + ".") if parts else ""
+    stored = sorted({STORED_HINT[t] for t in types if t in STORED_HINT})
+    if stored:
+        out += f" Eski parolayı saklamış bir {' ya da '.join(stored)} olabilir; parolayı güncelleyin."
+    return out
+
+
 def normalize(rows):
     out = []
     for r in rows or []:
         try:
             out.append({"rid": int(r.get("rid") or 0), "id": int(r.get("id") or 0), "t": float(r.get("t") or 0),
                         "user": str(r.get("user") or "").strip() or "?", "ip": str(r.get("ip") or "").strip(),
-                        "ws": str(r.get("ws") or "").strip(), "lt": int(r.get("lt") or 0) if str(r.get("lt") or "").isdigit() else 0,
+                        "ws": str(r.get("ws") or "").strip(), "proc": _proc(r.get("proc")),
+                        "lt": int(r.get("lt") or 0) if str(r.get("lt") or "").isdigit() else 0,
                         "why": STATUS.get(str(r.get("sub") or r.get("st") or "").lower(), "")
                         or STATUS.get(str(r.get("st") or "").lower(), "")})
         except (TypeError, ValueError):
@@ -105,7 +131,7 @@ class LogonWatch:
                 alerts.append((("logon", "fail", src), "high" if _public(src) or len(fs) >= 2 * SOURCE_HIGH else "warn",
                                f"Parola denemesi: son {WINDOW // 60} dakikada {src} kaynağından ({where}) {len(fs)} başarısız "
                                f"oturum açma; denenen kullanıcı adları: {', '.join(users[:6])}"
-                               + (f" ({', '.join(why)})" if why else "") + "."
+                               + (f" ({', '.join(why)})" if why else "") + "." + _how(fs)
                                + (" Uzak Masaüstü internete açıksa kapatın ya da yalnızca Tailscale/VPN'den erişilebilir yapın." if _public(src) else "")))
         if len(recent) >= TOTAL_HIGH and len(by_src) > 1 and any(f in new for f in recent):
             alerts.append((("logon", "spray"), "high",

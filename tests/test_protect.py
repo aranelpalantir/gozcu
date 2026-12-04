@@ -241,8 +241,25 @@ def test_real_installed_list_and_command():
 
 
 # ---------------------------------------------------------------- oturum açma
-def ev(rid, t, eid=4625, ip="8.8.4.4", user="admin", lt=3, st="0xc000006a"):
-    return {"rid": rid, "id": eid, "t": t, "user": user, "ip": ip, "ws": "", "lt": str(lt), "st": st, "sub": st}
+def ev(rid, t, eid=4625, ip="8.8.4.4", user="admin", lt=3, st="0xc000006a", proc="-"):
+    return {"rid": rid, "id": eid, "t": t, "user": user, "ip": ip, "ws": "", "lt": str(lt), "st": st, "sub": st,
+            "proc": proc}
+
+
+def test_local_failures_name_logon_type_and_process():
+    c = Clock()
+    w = logons.LogonWatch(clock=c)
+    rows = [ev(i, c.t - 60 + i, ip="-", user="kullanici", lt=7, proc=r"C:\Windows\System32\svchost.exe")
+            for i in range(2 * logons.SOURCE_HIGH)]
+    alerts, _ = w.feed(rows)
+    assert len(alerts) == 1 and "bu bilgisayarda" in alerts[0][2]
+    assert "Oturum türü: kilit açma (7); süreç: svchost.exe." in alerts[0][2]
+    assert "Eski parolayı" not in alerts[0][2]
+    # zamanlanmış görev / hizmet: saklanmış eski parola ipucu
+    w = logons.LogonWatch(clock=c)
+    alerts, _ = w.feed([ev(i, c.t, ip="", user="kullanici", lt=4) for i in range(2 * logons.SOURCE_HIGH)])
+    assert "Oturum türü: zamanlanmış görev (4)." in alerts[0][2] and "Eski parolayı saklamış bir zamanlanmış görev" in alerts[0][2]
+    assert "süreç" not in alerts[0][2].lower()                                          # '-' süreç yazılmaz
 
 
 def test_failed_logons_from_internet_raise_high_once_per_batch():

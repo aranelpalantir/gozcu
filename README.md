@@ -96,6 +96,7 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
   antivirüs web koruması, Superfish…) adıyla belirtilir. Windows'un kendiliğinden indirdiği kökler izlenmez.
 - **Oturum açma denemeleri** (yönetici gerekir): aynı kaynaktan 10 dakikada 5+ başarısız oturum açma (internetten geliyorsa yüksek öncelik),
   birçok kaynaktan toplu deneme ve internetteki bir adresten Uzak Masaüstü ile başarılı oturum uyarı üretir.
+  Uyarıda oturum türü ve denemeyi yapan süreç yazar; son 24 saatin denemeleri Güvenlik Kontrolü'nde listelenir.
 - **USB:** daha önce hiç görülmemiş bir klavye takılınca uyarı (klavye taklidi yapan “BadUSB” cihazlarına karşı); USB bellek takma / çıkarma
   olay olarak kaydedilir. Uzak Masaüstü'nün sanal klavyesi sayılmaz.
 - **Silinemeyen dosya ya da klasör** (Disk sekmesi): “dosya kullanımda” hatası veren öğeyi hangi programın tuttuğu Windows'un kendi arayüzüyle

@@ -2,6 +2,18 @@
 
 Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürüm sayfasındaki notlar bu dosyadaki ilgili bölümden alınır.
 
+## v0.7.3
+
+Parola denemesi uyarılarının kaynağını bulmak artık daha kolay.
+
+### Yeni
+
+- **Başarısız oturum açmalar listesi** (Güvenlik Kontrolü): son 24 saatteki başarısız oturum açma denemeleri artık tek tek listeleniyor: zaman, kullanıcı, kaynak (bu bilgisayar / yerel ağ / internet; varsa IP adresi ve bilgisayar adı), oturum türü, denemeyi yapan süreç ve neden (yanlış parola, böyle bir kullanıcı yok…). Windows Güvenlik günlüğü varsayılan 20 MB boyutuyla yoğun bir bilgisayarda dakikalar içinde dolup eski kayıtları silebiliyor; Gözcü'nün tuttuğu kopya 24 saat durduğu için uyarıdan sonra Windows'ta bakılacak kayıt kalmasa da denemeler burada görünür. En yeni 500 deneme listelenir. Yönetici gerekir.
+
+### İyileştirmeler
+
+- **Parola denemesi uyarısı denemenin nasıl yapıldığını söylüyor**: uyarıya oturum türü (ör. *kilit açma (7)*, *ağ (3)*, *Uzak Masaüstü (10)*) ve denemeyi yapan süreç (ör. `LogonUI.exe`) eklendi. Böylece özellikle “bu bilgisayarda” kaynaklı denemelerde kilit ekranında yanlış yazılan parola ile eski parolayı saklamış bir program ayırt edilebiliyor. Oturum türü zamanlanmış görev ya da hizmetse uyarı, eski parolayı saklamış bir görev ya da hizmet olabileceğini ve parolanın güncellenmesi gerektiğini de söylüyor.
+
 ## v0.7.2
 
 ### Yeni

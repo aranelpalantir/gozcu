@@ -286,6 +286,22 @@ def test_few_local_failures_are_quiet_and_rdp_logons_reported():
     assert [r["ip"] for r in w.summary()["rdp"]] == ["1.1.1.1", "192.168.1.5"]
 
 
+def test_summary_lists_recent_failures_newest_first():
+    c = Clock()
+    w = logons.LogonWatch(clock=c)
+    w.feed([ev(1, c.t - 90000, ip="203.0.113.9"),                                       # 24 saatten eski: listelenmez
+            ev(2, c.t - 120, ip="-", user="kullanici", lt=7, proc=r"C:\Windows\System32\LogonUI.exe"),
+            ev(3, c.t - 60, ip="192.168.1.20", lt=3),
+            ev(4, c.t - 30, ip="8.8.4.4", lt=10)])
+    f = w.summary()["fails"]
+    assert [r["where"] for r in f] == ["internet", "yerel ağ", "bu bilgisayar"]
+    assert f[2] == {"t": c.t - 120, "user": "kullanici", "ip": "", "ws": "", "where": "bu bilgisayar", "lt": 7,
+                    "type": "kilit açma", "proc": "LogonUI.exe", "why": "yanlış parola"}
+    w.feed([ev(100 + i, c.t, ip="198.51.100.1") for i in range(logons.FAILS_SHOWN + 5)])
+    s = w.summary()
+    assert len(s["fails"]) == logons.FAILS_SHOWN and s["fails_24h"] == logons.FAILS_SHOWN + 8
+
+
 def test_password_spraying_from_many_sources():
     c = Clock()
     w = logons.LogonWatch(clock=c)

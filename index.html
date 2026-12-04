@@ -562,6 +562,7 @@ kbd{font:11px var(--mono);background:var(--panel2);border:1px solid var(--border
           <button class="sm" id="secreload" style="margin-top:12px">Yeniden kontrol et</button></div>
         <div class="grid" id="checks" style="gap:8px"></div>
       </div>
+      <div class="card" style="margin-top:14px"><h3>Başarısız oturum açmalar <span class="r muted" id="logoninfo">son 24 saat</span></h3><div id="logons"></div></div>
       <div class="card" style="margin-top:14px"><h3>Değişiklik tespiti <span class="r"><button class="sm primary" id="bsave">Şimdiki durumu referans al</button></span></h3><div id="basel" class="muted"></div></div>
     </section>
   </main>
@@ -2223,7 +2224,24 @@ async function loadSec(force){
   $("#secsum").textContent=`${nb} kritik · ${nw} uyarı · ${d.checks.filter(c=>c.status==="ok").length} uygun`;
   setBadge("sec", nb||nw||"", nb?"bad":"warn");
 }
-$("#secreload").onclick=()=>{ loadSec(true); loadBaseline(); };
+$("#secreload").onclick=()=>{ loadSec(true); loadBaseline(); loadLogons(); };
+
+/* ---------- başarısız oturum açmalar (Gözcü'nün 24 saatlik kopyası; Windows günlüğü dolup silinse de durur) ---------- */
+async function loadLogons(){
+  const el=$("#logons"); let d; try{ d=await api("/api/logons"); }catch(e){ el.innerHTML='<div class="empty">Okunamadı</div>'; return; }
+  if(d.status!=="ok"){ el.innerHTML=`<div class="empty">${esc(d.status==="başlatılmadı"?"Henüz okunmadı: Gözcü açıldıktan yaklaşık bir dakika sonra listelenir.":d.status)}</div>`; $("#logoninfo").textContent="son 24 saat"; return; }
+  $("#logoninfo").textContent=`son 24 saat · ${d.fails_24h} deneme · ${d.sources} kaynak`+(d.fails_24h>d.fails.length?` · en yeni ${d.fails.length} gösteriliyor`:"");
+  if(!d.fails.length){ el.innerHTML='<div class="empty">Son 24 saatte başarısız oturum açma yok ✓</div>'; return; }
+  el.innerHTML='<div class="tw short" id="logontbl"></div>';
+  const W={"bu bilgisayar":"","yerel ağ":"info","internet":"bad"};
+  table($("#logontbl"),"logons",[
+    {k:"t",l:"Zaman",f:r=>`<span class="mono">${esc(dt(r.t))}</span>`,t:r=>dt(r.t)},
+    {k:"user",l:"Kullanıcı",f:r=>`<b>${esc(r.user)}</b>`},
+    {k:"where",l:"Kaynak",f:r=>`<span class="tag ${W[r.where]||""}">${esc(r.where)}</span>`+(r.ip||r.ws?`<span class="sub mono">${esc([r.ip,r.ws&&r.ws!=="-"?r.ws:""].filter(Boolean).join(" · "))}</span>`:""),t:r=>[r.where,r.ip,r.ws].join(" ")},
+    {k:"lt",l:"Oturum türü",f:r=>r.lt?`${esc(r.type||"tür")} <span class="dim">(${r.lt})</span>`:'<span class="dim">–</span>',t:r=>r.type},
+    {k:"proc",l:"Süreç",f:r=>r.proc?`<span class="mono">${esc(r.proc)}</span>`:'<span class="dim">–</span>',t:r=>r.proc},
+    {k:"why",l:"Neden",f:r=>esc(r.why||"–")}],d.fails,{sort:"t"});
+}
 $("#checks").addEventListener("click",async e=>{
   const ib=e.target.closest("[data-install]");
   if(ib){
@@ -2266,7 +2284,7 @@ async function refreshPage(first){
     else if(CUR==="net"){ if(first) await loadNet(); }
     else if(CUR==="startup"){ if(first) openStartupTab(); else renderStartup(); }
     else if(CUR==="disk"){ if(first) await loadDisk(); }
-    else if(CUR==="sec"){ if(first){ loadBaseline(); await loadSec(); } }
+    else if(CUR==="sec"){ if(first){ loadBaseline(); loadLogons(); await loadSec(); } }
   }catch(e){ console.error(e); }
 }
 let tickN=0;

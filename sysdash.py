@@ -5768,7 +5768,7 @@ GET_ROUTES = {
     "/api/firewall": api_firewall, "/api/fwlog": api_fwlog, "/api/etw": api_etw, "/api/etwhist": api_etwhist, "/api/etwproc": api_etwproc, "/api/etwdns": api_etwdns, "/api/timeline": api_timeline, "/api/fwhealth": api_fwhealth, "/api/notify": api_notify, "/api/fwbackups": api_fwbackups,"/api/startup": api_startup,
     "/api/network": api_network, "/api/security": api_security, "/api/scan": api_scan_status,
     "/api/drives": api_drives, "/api/token": lambda q: {"token": TOKEN}, "/api/ping": lambda q: {"app": "gozcu"}, "/api/tray": lambda q: {"on": TRAY is not None, "ok": bool(TRAY and TRAY.ok), "status": TRAY.status if TRAY else "kapalı", "tip": tray_tip()}, "/api/suppress": api_suppress, "/api/trustports": api_trustports, "/api/alerts": api_alerts, "/api/alerthistory": api_alerthistory, "/api/incidents": api_incidents, "/api/incident": api_incident, "/api/autostart": api_autostart, "/api/baseline": api_baseline,
-    "/api/cleanup": api_cleanup,
+    "/api/cleanup": api_cleanup, "/api/logons": lambda q: LOGONS.summary(),
     "/api/settings": api_settings, "/api/log": lambda q: api_log(q), "/api/lan": api_lan, "/api/addr": api_addr, "/api/prochist": api_prochist, "/api/summary": api_summary, "/api/winget": api_winget, "/api/hosts": api_hosts, "/api/reshist": api_reshist, "/api/version": api_version, "/api/geo": api_geo,
     "/api/thermal": lambda q: THERMAL.summary(points=int((q.get("points") or ["720"])[0])) if THERMAL is not None else {"status": "yok"},
 }

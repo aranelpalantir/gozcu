@@ -11,6 +11,7 @@ from collections import deque
 WINDOW = 600
 SOURCE_HIGH = 5
 TOTAL_HIGH = 20
+FAILS_SHOWN = 500          # panelde listelenen en yeni başarısız deneme sayısı
 LOCAL_SRC = ("", "-", "127.0.0.1", "::1")       # olay bu bilgisayarın kendisinden (kilit ekranı, yerel oturum)
 STATUS = {"0xc000006a": "yanlış parola", "0xc0000064": "böyle bir kullanıcı yok", "0xc0000234": "hesap kilitli",
           "0xc0000072": "hesap devre dışı", "0xc000006f": "izin verilmeyen saat", "0xc0000070": "izin verilmeyen bilgisayar",
@@ -142,4 +143,9 @@ class LogonWatch:
         now = self.clock()
         day = [f for f in self.fails if f["t"] >= now - 86400]
         return {"status": self.status, "fails_24h": len(day), "sources": len({f["ip"] or f["ws"] for f in day}),
+                # Windows güvenlik günlüğü küçükse olaylar dakikalar içinde silinir; Gözcü'nün kopyası 24 saat durur
+                "fails": [{"t": f["t"], "user": f["user"], "ip": "" if f["ip"] in LOCAL_SRC else f["ip"], "ws": f["ws"],
+                           "where": "bu bilgisayar" if f["ip"] in LOCAL_SRC else "internet" if _public(f["ip"]) else "yerel ağ",
+                           "lt": f["lt"], "type": LOGON_TYPES.get(f["lt"], ""), "proc": f["proc"], "why": f["why"]}
+                          for f in day[-FAILS_SHOWN:]][::-1],
                 "rdp": [{"t": r["t"], "user": r["user"], "ip": r["ip"] or r["ws"]} for r in list(self.rdp)[-5:]][::-1]}

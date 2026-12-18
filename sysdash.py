@@ -1560,7 +1560,7 @@ def fw_rules():
             "laddr": r.get("la") or "*", "raddr": r.get("ra") or "*",
             "dir": "in" if r.get("d") == 1 else "out",
             "action": "allow" if r.get("a") == 1 else "block",
-            "enabled": bool(r.get("e")), "profiles": ", ".join(profs),
+            "enabled": bool(r.get("e")), "profiles": ", ".join(profs), "pfmask": (pf & 7) or 7,
             "group": "" if g.startswith("@") else g,
             "sysdash": g == "SysDash",
         })
@@ -2566,16 +2566,30 @@ def _raddr_scope(raddr):
     return best
 
 
-_FWV = {"fw": None, "n": -1, "allow": [], "block": [], "memo": {}}
+_FWV = {"fw": None, "n": -1, "mask": 7, "allow": [], "block": [], "memo": {}}
+_NET_CAT_MASK = {"domainauthenticated": 1, "private": 2, "public": 4}
 
 
-def fw_classify(fw, proto, port, exe):
+def active_profile_mask():
+    """Bağlı ağların güvenlik duvarı profilleri (bit: 1 etki alanı, 2 özel, 4 genel). Bilinmiyorsa hepsi (temkinli)."""
+    rows = CACHE["net_profiles"].v
+    m = 0
+    for r in rows or []:
+        m |= _NET_CAT_MASK.get(str(r.get("cat") or "").lower(), 0) if isinstance(r, dict) else 0
+    return m or 7
+
+
+def fw_classify(fw, proto, port, exe, mask=None):
     """Gelen trafik icin guvenlik duvari durumu: (blocked|restricted|allowed|default, kural adlari).
+    Yalnızca bağlı ağların profilinde geçerli kurallar sayılır: yalnızca "Etki alanı" profilindeki bir izin kuralı,
+    etki alanına bağlı olmayan bir bilgisayarda hiçbir zaman devreye girmez.
     Ayni kural listesi icin sonuclar onbellege alinir (listener sayisi cok)."""
-    if _FWV["fw"] is not fw or _FWV["n"] != len(fw):
-        _FWV.update(fw=fw, n=len(fw), memo={},
-                    allow=[r for r in fw if r["dir"] == "in" and r["action"] == "allow" and r["enabled"]],
-                    block=[r for r in fw if r["dir"] == "in" and r["action"] == "block" and r["enabled"]])
+    mask = active_profile_mask() if mask is None else mask
+    if _FWV["fw"] is not fw or _FWV["n"] != len(fw) or _FWV["mask"] != mask:
+        live = [r for r in fw if r["dir"] == "in" and r["enabled"] and r.get("pfmask", 7) & mask]
+        _FWV.update(fw=fw, n=len(fw), mask=mask, memo={},
+                    allow=[r for r in live if r["action"] == "allow"],
+                    block=[r for r in live if r["action"] == "block"])
     exe_l = (exe or "").lower()
     mk = (proto, port, exe_l)
     hit = _FWV["memo"].get(mk)

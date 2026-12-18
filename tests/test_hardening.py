@@ -650,3 +650,24 @@ def test_system_paths_do_not_come_from_environment():
     import hostsfile
     assert os.path.normcase(hostsfile.PATH).startswith(os.path.normcase(syspath.SYS32))
     assert all(not p.lower().startswith("c:\\sahte") for _, _, p in sysdash.cleanup_targets())
+
+
+# ---------------------------------------------------------------- yalnızca bağlı ağın profilindeki kurallar sayılır
+def _fw_rule(name, pfmask, action="allow", raddr="*"):
+    return {"name": name, "app": r"C:\Windows\system32\svchost.exe", "svc": "", "proto": "TCP", "lport": "135",
+            "rport": "*", "laddr": "*", "raddr": raddr, "dir": "in", "action": action, "enabled": True,
+            "profiles": "", "pfmask": pfmask, "group": "", "sysdash": False}
+
+
+def test_domain_only_rule_does_not_open_port_off_domain(monkeypatch):
+    exe = r"c:\windows\system32\svchost.exe"
+    fw = [_fw_rule("Uzaktan Yardım (DCOM-Gelen)", 1)]                      # yalnızca Etki alanı profili
+    assert sysdash.fw_classify(fw, "TCP", 135, exe, mask=2 | 4)[0] == "default"   # ev ağı (Özel) + Genel
+    assert sysdash.fw_classify(fw, "TCP", 135, exe, mask=1)[0] == "allowed"       # etki alanına bağlıyken açık
+    fw = [_fw_rule("Açık kural", 7), _fw_rule("Genel engel", 4, action="block")]
+    assert sysdash.fw_classify(fw, "TCP", 135, exe, mask=2)[0] == "allowed"       # engel kuralı başka profilde
+    assert sysdash.fw_classify(fw, "TCP", 135, exe, mask=6)[0] == "blocked"
+    monkeypatch.setattr(sysdash.CACHE["net_profiles"], "v", [{"cat": "Private"}, {"cat": "Public"}])
+    assert sysdash.active_profile_mask() == 6
+    monkeypatch.setattr(sysdash.CACHE["net_profiles"], "v", None)
+    assert sysdash.active_profile_mask() == 7                              # bilinmiyor: bütün kurallar sayılır

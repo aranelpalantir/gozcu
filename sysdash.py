@@ -154,7 +154,7 @@ SYSTEM_NAMES = {
     "wininit.exe", "spoolsv.exe", "taskhostw.exe", "dwm.exe", "conhost.exe", "rundll32.exe",
     "lsm.exe", "explorer.exe", "dllhost.exe", "sihost.exe",
 }
-WINDIR = os.environ.get("SystemRoot", r"C:\Windows").lower()
+WINDIR = syspath.WINDIR.lower()
 SUSPICIOUS_DIRS = ["\\appdata\\local\\temp\\", "\\windows\\temp\\", "\\users\\public\\",
                    "\\$recycle.bin\\", "\\programdata\\temp", "\\downloads\\"]
 
@@ -659,8 +659,7 @@ class Monitor(threading.Thread):
         self.fwlog_fields = None
         self.fwlog_status = "henüz okunmadı"
         self.fwlog_repair_t = 0
-        self.fwlog_path = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
-                                       "System32", "LogFiles", "Firewall", "pfirewall.log")
+        self.fwlog_path = os.path.join(syspath.SYS32, "LogFiles", "Firewall", "pfirewall.log")
         self.stats = Counter()
         self.ready = False
         self.alert_cool = {}
@@ -2478,12 +2477,20 @@ FWCHG_FILE = os.path.join(APP_DIR, "fw_changes.json")
 GOZCU_CHANGES = {}
 
 
+FWCHG_ACTIONS = ("scope", "disable", "enable", "block")
+
+
 def _fwchg_load():
     try:
         with open(FWCHG_FILE, "r", encoding="utf-8") as f:
             for r in json.load(f):
+                # Dosya kullanıcının yazabildiği veri klasöründe: yalnızca beklenen biçimdeki kayıtlar alınır.
+                if not (isinstance(r, dict) and isinstance(r.get("name"), str) and r.get("dir") in ("in", "out")
+                        and r.get("action") in FWCHG_ACTIONS and isinstance(r.get("remote", ""), str)
+                        and isinstance(r.get("t", 0), (int, float))):
+                    continue
                 GOZCU_CHANGES[(r["name"].lower(), r["dir"])] = r
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
 
 
@@ -4075,6 +4082,7 @@ def post_fwrule_scope(b):
 
 
 def post_fwbackup_delete(b):
+    need_admin()
     fp = _bk_path(b.get("name"))
     if not fp:
         return {"ok": False, "error": "Yedek dosyası bulunamadı"}
@@ -4576,7 +4584,7 @@ def post_baseline_save(b):
 # ---- Güvenli temizlik önerileri (yalnızca sabit, bilinen önbellek/geçici klasörler)
 def cleanup_targets():
     la = os.environ.get("LOCALAPPDATA", "")
-    win = os.environ.get("SystemRoot", r"C:\Windows")
+    win = syspath.WINDIR                  # ortam değişkeninden değil Windows'tan: yönetici olarak silinecek yer
     t = [
         ("temp", "Kullanıcı geçici dosyaları", tempfile.gettempdir()),
         ("wintemp", "Windows geçici dosyaları", os.path.join(win, "Temp")),
@@ -5287,6 +5295,22 @@ DECOY = ransom.Decoys(os.path.join(APP_DIR, "decoys.json"))
 NO_AUTO_SUSPEND = {"explorer.exe", "svchost.exe", "onedrive.exe", "dropbox.exe", "googledrivefs.exe"}
 
 
+def _auto_suspend_refusal(p, sus):
+    """Otomatik askıya almadan hemen önce: bu hâlâ seçilen işlem mi ve bu kullanıcıya mı ait? -> '' ya da neden.
+    PID'ler yeniden kullanılır; seçimle askıya alma arasında işlem kapanıp numarası başka bir işleme geçmiş olabilir.
+    Yönetici olarak çalışan Gözcü başka bir hesabın ya da sistemin işlemini kendiliğinden durdurmamalı."""
+    created = float(sus.get("created") or 0)
+    if not created or abs(p.create_time() - created) > 1:
+        return "işlem kimliği doğrulanamadı (PID başka bir işleme geçmiş olabilir)"
+    if p.name().lower() != str(sus.get("name") or "").lower():
+        return "işlem adı değişmiş"
+    try:
+        mine = (psutil.Process().username() or "").lower() == (p.username() or "").lower()
+    except psutil.Error:
+        mine = False
+    return "" if mine else "işlem başka bir hesaba ait"
+
+
 def _ransom_suspect():
     """Sorumlu işlem tahmini: önce değişen dosyaları o an tutan programlar, yoksa en çok disk kullanan program."""
     paths = RANSOM["det"].recent_paths(20)
@@ -5300,7 +5324,7 @@ def _ransom_suspect():
         name = (pr.get("name") or r["app"] or "").lower()
         if r["pid"] not in (0, 4, os.getpid()) and name not in RANSOM_IGNORE and r["type"] not in (3, 1000):
             return {"pid": r["pid"], "name": pr.get("name") or r["app"], "exe": pr.get("exe", ""),
-                    "how": "değişen dosyaları şu an açık tutuyor", "strong": True}
+                    "created": float(pr.get("created") or 0), "how": "değişen dosyaları şu an açık tutuyor", "strong": True}
     cands = [p for p in procs.values() if p["name"].lower() not in RANSOM_IGNORE and p["pid"] not in (0, 4, os.getpid())
              and p["name"].lower() not in PROTECTED]
     top = max(cands, key=lambda p: p.get("io", 0), default=None)
@@ -5332,7 +5356,11 @@ def _ransom_check():
     suspended = False
     if ev and will:            # yalnızca uyarı gerçekten üretildiyse (susturulmamış, bekleme süresinde değil)
         try:
-            psutil.Process(sus["pid"]).suspend()
+            p = psutil.Process(sus["pid"])
+            why = _auto_suspend_refusal(p, sus)
+            if why:
+                raise psutil.Error(why)
+            p.suspend()
             suspended = True
             MON.add_event("action", "warn", f"Fidye yazılımı şüphesiyle askıya alındı: {sus['name']} (PID {sus['pid']})",
                           pid=sus["pid"], name=sus["name"])

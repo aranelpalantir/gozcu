@@ -849,6 +849,8 @@ function exportCsv(el){
   const cell = (c,r)=>{ let v = c.v ? c.v(r) : r[c.k]; if(v==null&&c.s) v=c.s(r); if(v==null) v="";
     if(Array.isArray(v)) v=v.join(" "); else if(typeof v==="boolean") v=v?"Evet":"Hayır";
     else if(typeof v==="number"&&(c.k==="created"||c.k==="mtime")&&v>1e9) v=new Date(v*1000).toLocaleString("tr-TR");
+    // Süreç adı, komut satırı, cihaz adı gibi dışarıdan gelen metin Excel'de formül olarak çalışmasın (=, +, -, @ ile başlayan)
+    if(typeof v==="string" && /^[=+\-@\t\r]/.test(v)) v="'"+v;
     return '"'+String(v).replace(/"/g,'""')+'"'; };
   const csv = "﻿"+[cols.map(c=>'"'+c.l.replace(/"/g,'""')+'"').join(";"), ...rows.map(r=>cols.map(c=>cell(c,r)).join(";"))].join("\r\n");
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
@@ -1223,11 +1225,12 @@ function showRule(name){
   let tries=0; const iv=setInterval(()=>{ tries++; if(apply()||tries>40) clearInterval(iv); },400);   // kurallar yüklenene kadar (en çok ~16 sn) bekle
 }
 const GZ_ACT={scope:"sınırlandı",disable:"devre dışı bırakıldı",enable:"etkinleştirildi",block:"oluşturuldu"};
+const gzAct=a=>GZ_ACT[a]||esc(a);      // bilinmeyen değer kaçışlı yazılır
 function reachCell(p){
   const rules=p.fw_rules||[]; let sub="";
   if(p.reach==="blocked") sub = rules.length ? rules.slice(0,2).map(ruleLink).join("") : '<span class="sub">varsayılan: gelen bağlantı reddedilir</span>';
   else if(p.reach!=="local") sub = rules.slice(0,2).map(ruleLink).join("")+(rules.length>2?`<span class="sub">+${rules.length-2} kural daha</span>`:"");
-  const gz = p.gz ? `<span class="sub"><span class="tag info" title="Bu kural Gözcü üzerinden ${GZ_ACT[p.gz.action]||p.gz.action}${p.gz.remote?": "+esc(addrLabel(p.gz.remote)):""}">Gözcü ile ${GZ_ACT[p.gz.action]||p.gz.action}</span> ${dt(p.gz.t)}</span>` : "";
+  const gz = p.gz ? `<span class="sub"><span class="tag info" title="Bu kural Gözcü üzerinden ${gzAct(p.gz.action)}${p.gz.remote?": "+esc(addrLabel(p.gz.remote)):""}">Gözcü ile ${gzAct(p.gz.action)}</span> ${dt(p.gz.t)}</span>` : "";
   return reachTag(p)+sub+gz; }
 function reachTag(p){
   if(p.reach==="open") return p.fw==="unknown" ? '<span class="tag warn" title="Güvenlik duvarı kuralları okunamadı; açık varsayıldı">Açık (kural okunamadı)</span>'
@@ -1863,7 +1866,7 @@ function renderRules(){
     && (!op||(r.dir==="in"&&r.action==="allow"&&r.raddr==="*"&&r.enabled)));
   const n = table($("#ruletable"),"rules",[
     {k:"enabled",l:"Etkin",f:r=>r.enabled?'<span class="ok">●</span>':'<span class="dim">○</span>'},
-    {k:"name",l:"Ad",f:r=>`<b>${esc(r.name)}</b>`+(r.gz?` <span class="tag info" title="${esc("Bu kural Gözcü üzerinden "+(GZ_ACT[r.gz.action]||r.gz.action)+(r.gz.remote?": "+addrLabel(r.gz.remote):"")+" · "+dt(r.gz.t))}">Gözcü: ${GZ_ACT[r.gz.action]||r.gz.action}</span>`:""),t:r=>r.name},
+    {k:"name",l:"Ad",f:r=>`<b>${esc(r.name)}</b>`+(r.gz?` <span class="tag info" title="${esc("Bu kural Gözcü üzerinden "+(GZ_ACT[r.gz.action]||r.gz.action)+(r.gz.remote?": "+addrLabel(r.gz.remote):"")+" · "+dt(r.gz.t))}">Gözcü: ${gzAct(r.gz.action)}</span>`:""),t:r=>r.name},
     {k:"dir",l:"Yön",f:r=>r.dir==="in"?DIR.in:DIR.out},
     {k:"action",l:"Eylem",f:r=>r.action==="allow"?'<span class="tag ok">İzin</span>':'<span class="tag bad">Engel</span>'},
     {k:"proto",l:"Prot."},

@@ -13,6 +13,8 @@ import ctypes
 import os
 from ctypes import wintypes as W
 
+import syspath
+
 APP_TYPES = {0: "bilinmiyor", 1: "pencereli uygulama", 2: "uygulama", 3: "Windows servisi", 4: "Dosya Gezgini",
              5: "konsol uygulaması", 1000: "kritik sistem işlemi"}
 MAX_FILES = 3000                 # bir klasörde kilit aranan en çok dosya
@@ -68,11 +70,13 @@ def refusal(path, protected=()):
     forms = _forms(raw)
     env = os.environ
     windir = env.get("SystemRoot") or r"C:\Windows"
-    guard = [windir, os.path.join(env.get("ProgramData") or r"C:\ProgramData", "Microsoft"),
+    # Ortam değişkenleri kullanıcı tarafından değiştirilebilir: Windows'un kendi bildirdiği yollar da korunur.
+    guard = [windir, syspath.WINDIR, os.path.join(env.get("ProgramData") or r"C:\ProgramData", "Microsoft"),
+             os.path.join(syspath.PROGRAMDATA, "Microsoft"),
              os.path.join(env.get("ProgramFiles") or r"C:\Program Files", "WindowsApps")]
     exact = [os.path.dirname(os.path.normpath(env.get("USERPROFILE") or r"C:\Users\x")),      # C:\Users
              env.get("USERPROFILE") or "", env.get("ProgramFiles") or "", env.get("ProgramFiles(x86)") or "",
-             env.get("ProgramData") or ""]
+             env.get("ProgramData") or "", syspath.PROGRAMDATA]
     guard = [f for g in guard for f in _forms(g)]
     exact = [f for e in exact if e for f in _forms(e)]
     own = [f for g in protected for f in _forms(g)]

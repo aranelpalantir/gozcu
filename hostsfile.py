@@ -12,7 +12,9 @@ import ipaddress
 import os
 import re
 
-PATH = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "drivers", "etc", "hosts")
+import syspath
+
+PATH = os.path.join(syspath.SYS32, "drivers", "etc", "hosts")      # sistem klasörü Windows'tan sorulur
 TAG = "# Gozcu"                      # Gözcü'nün eklediği engel satırlarının sonundaki etiket
 OFF = "#gozcu-kapali# "              # Gözcü'nün devre dışı bıraktığı (yorum yapılmış) satırın öneki
 BLOCK_IPS = ("0.0.0.0", "::")        # IPv4 ve IPv6 yanıtı; ikisi de olmazsa tarayıcı öbür aileden bağlanır

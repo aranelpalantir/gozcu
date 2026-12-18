@@ -25,6 +25,8 @@ import psutil
 import re
 import subprocess
 
+import syspath
+
 SESSION_PREFIX = "GozcuNet-"      # her Gozcu ornegi kendi oturumunu kullanir (birbirini kapatmasin)
 LEGACY_SESSION = "SysDashNet"     # eski surumun ortak oturum adi
 PROVIDER = uuid.UUID("7DD42A49-5329-4832-8DFD-43D979153A88")  # Microsoft-Windows-Kernel-Network
@@ -167,7 +169,7 @@ def _stop_session(name):
 def cleanup_stale():
     """Cokmus/kapanmis Gozcu orneklerinden kalan ETW oturumlarini kapatir (oturum sayisi sinirli: 64)."""
     try:
-        out = subprocess.run([os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32", "logman.exe"), "query", "-ets"], capture_output=True, timeout=20,
+        out = subprocess.run([syspath.exe("logman.exe"), "query", "-ets"], capture_output=True, timeout=20,
                              creationflags=0x08000000).stdout.decode("oem", "replace")
     except Exception:
         return

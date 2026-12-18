@@ -121,7 +121,8 @@ def set_dacl(path, sddl_dacl):
 
 
 # ---- "standart yetkili programlar bu dosyaya / klasöre yazabilir mi?"
-_WRITE_MASK = 0x2 | 0x4 | 0x10000 | 0x40000 | 0x80000      # veri yaz, ekle, sil, izinleri değiştir, sahipliği al
+# veri yaz, ekle, alt öğe sil, sil, izinleri değiştir, sahipliği al; eşlenmemiş genel haklar (GENERIC_ALL / GENERIC_WRITE)
+_WRITE_MASK = 0x2 | 0x4 | 0x40 | 0x10000 | 0x40000 | 0x80000 | 0x10000000 | 0x40000000
 _USER_SIDS = ("S-1-5-11", "S-1-5-32-545", "S-1-1-0", "S-1-5-4")     # Authenticated Users, Users, Everyone, INTERACTIVE
 
 
@@ -151,11 +152,13 @@ def writable_by_users(path):
             for sid_s in _USER_SIDS:
                 sid = ctypes.c_void_p()
                 if not adv.ConvertStringSidToSidW(sid_s, ctypes.byref(sid)):
-                    continue
+                    return None                       # denetlenemedi: "yazılamaz" denmez
                 try:
                     t = _TRUSTEE(None, 0, 0, 0, sid.value)          # TRUSTEE_IS_SID
                     mask = ctypes.c_ulong(0)
-                    if adv.GetEffectiveRightsFromAclW(dacl, ctypes.byref(t), ctypes.byref(mask)) == 0 and mask.value & _WRITE_MASK:
+                    if adv.GetEffectiveRightsFromAclW(dacl, ctypes.byref(t), ctypes.byref(mask)) != 0:
+                        return None
+                    if mask.value & _WRITE_MASK:
                         return True
                 finally:
                     k32.LocalFree(sid)

@@ -4,11 +4,12 @@ Gözcü - yüklü programlar (Ayarlar > Uygulamalar listesinin kaynağı: kayıt
 Kaldırma, programın kendi kaldırıcısını çalıştırır (Windows'un yaptığı gibi); Gözcü kalıntı temizlemez. Komut, istemciden
 gelen metinden değil, kayıt defterinden o an yeniden okunan kayıttan alınır.
 """
-import os
 import re
 import subprocess
 import time
 import winreg
+
+import syspath
 
 ROOTS = [(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", "Tüm kullanıcılar", "HKLM"),
          (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall", "Tüm kullanıcılar (32-bit)", "HKLM32"),
@@ -106,7 +107,7 @@ def uninstall_command(entry_id):
     except OSError:
         return "", "Program bulunamadı (kaldırılmış olabilir)"
     if msi:          # Windows Installer: /I (onar/değiştir) yerine /X (kaldır)
-        msiexec = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "msiexec.exe")
+        msiexec = syspath.exe("msiexec.exe")
         return f'"{msiexec}" /X{sub}', ""
     if not unins:
         return "", f"{name} kendi kaldırma komutunu bildirmiyor"

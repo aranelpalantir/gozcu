@@ -369,11 +369,20 @@ def test_auto_suspend_needs_strong_evidence(monkeypatch):
     suspended = []
 
     class P:
-        def __init__(self, pid):
+        def __init__(self, pid=None):
             self.pid = pid
 
         def suspend(self):
             suspended.append(self.pid)
+
+        def create_time(self):
+            return 1000.0
+
+        def name(self):
+            return "x7.exe"
+
+        def username(self):
+            return "PC\\kullanici"
     monkeypatch.setattr(sysdash.psutil, "Process", P)
     monkeypatch.setattr(sysdash, "persist_alert", lambda ev: None)
     monkeypatch.setattr(sysdash, "NOTIFY", None)
@@ -393,7 +402,7 @@ def test_auto_suspend_needs_strong_evidence(monkeypatch):
 
     guess = {"pid": 11, "name": "yedek.exe", "exe": "C:/y.exe", "how": "tahmin", "strong": False}
     word = {"pid": 12, "name": "winword.exe", "exe": "C:/w.exe", "how": "tutuyor", "strong": True}
-    evil = {"pid": 13, "name": "x7.exe", "exe": "C:/x7.exe", "how": "tutuyor", "strong": True}
+    evil = {"pid": 13, "name": "x7.exe", "exe": "C:/x7.exe", "how": "tutuyor", "strong": True, "created": 1000.0}
     assert run(guess, {"s": "NotSigned"})["suspended"] is False          # yalnızca tahmin: dokunma
     assert run(word, {"s": "Valid"})["suspended"] is False               # imzalı program: dokunma
     assert run(evil, None)["suspended"] is False                         # imza henüz bilinmiyor: dokunma
@@ -605,3 +614,39 @@ def test_find_running_ignores_impostor_listener(monkeypatch):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+# ---------------------------------------------------------------- küçük sertleştirmeler
+def test_auto_suspend_checks_identity_and_owner():
+    import psutil
+    p = psutil.Process()
+    ok = {"pid": p.pid, "name": p.name(), "created": p.create_time()}
+    assert sysdash._auto_suspend_refusal(p, ok) == ""
+    assert "PID" in sysdash._auto_suspend_refusal(p, {**ok, "created": ok["created"] - 50})   # numara başka işleme geçmiş
+    assert sysdash._auto_suspend_refusal(p, {**ok, "created": 0})                            # kimlik bilinmiyor
+    assert sysdash._auto_suspend_refusal(p, {**ok, "name": "baska.exe"})
+
+
+def test_fw_changes_file_accepts_only_known_records(tmp_path, monkeypatch):
+    f = tmp_path / "fw_changes.json"
+    f.write_text(json.dumps([
+        {"name": "Kural A", "dir": "in", "action": "block", "remote": "", "t": 1},
+        {"name": "Kural B", "dir": "in", "action": "<img src=x onerror=alert(1)>", "remote": "", "t": 1},
+        {"name": 5, "dir": "in", "action": "block"}, "metin", {"name": "Kural C", "dir": "yan", "action": "scope"},
+    ]), encoding="utf-8")
+    monkeypatch.setattr(sysdash, "FWCHG_FILE", str(f))
+    monkeypatch.setattr(sysdash, "GOZCU_CHANGES", {})
+    sysdash._fwchg_load()
+    assert list(sysdash.GOZCU_CHANGES) == [("kural a", "in")]
+
+
+def test_firewall_backup_delete_needs_admin(monkeypatch):
+    monkeypatch.setattr(sysdash, "ADMIN", False)
+    with pytest.raises(PermissionError):
+        sysdash.post_fwbackup_delete({"name": "fw-20260101-000000-elle.wfw"})
+
+
+def test_system_paths_do_not_come_from_environment():
+    import hostsfile
+    assert os.path.normcase(hostsfile.PATH).startswith(os.path.normcase(syspath.SYS32))
+    assert all(not p.lower().startswith("c:\\sahte") for _, _, p in sysdash.cleanup_targets())

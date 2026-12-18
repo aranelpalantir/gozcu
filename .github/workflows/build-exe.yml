@@ -12,14 +12,14 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
           architecture: x64
       - name: Gozcu.exe derle
         run: ./build.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Gozcu-exe
           path: |
@@ -29,8 +29,10 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}      # betiğe gömülmez: etiket adındaki $( ) gibi ifadeler çalışmasın
         run: |
-          $tag = "${{ github.ref_name }}"
+          $tag = $env:TAG
+          if ($tag -notmatch '^v[0-9]+(\.[0-9]+){1,3}$') { throw "Beklenmeyen etiket adı" }
           # Sürüm notları CHANGELOG.md içindeki "## <etiket>" bölümünden alınır; bölüm yoksa GitHub kendisi üretir.
           $lines = @(Get-Content CHANGELOG.md -Encoding utf8)
           $start = [array]::IndexOf($lines, "## $tag")

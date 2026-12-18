@@ -42,3 +42,6 @@ dist/
 .venv/
 .claude/settings.local.json
 decoys.json
+
+# Test önbelleği
+.pytest_cache/

@@ -671,3 +671,25 @@ def test_domain_only_rule_does_not_open_port_off_domain(monkeypatch):
     assert sysdash.active_profile_mask() == 6
     monkeypatch.setattr(sysdash.CACHE["net_profiles"], "v", None)
     assert sysdash.active_profile_mask() == 7                              # bilinmiyor: bütün kurallar sayılır
+
+
+# ---------------------------------------------------------------- tarayıcının boş parola denetimi saldırı sayılmaz
+def test_browser_blank_password_probe_is_listed_but_not_alerted():
+    chrome = os.path.join(syspath.PROGRAMFILES, r"Google\Chrome\Application\chrome.exe")
+    c = Clock()
+    w = logons.LogonWatch(clock=c)
+
+    def probe(i, **k):
+        return {**ev(i, c.t, ip="-", user="kullanici", lt=2), "sub": "0xc000006a", "proc": chrome, **k}
+    alerts, _ = w.feed([probe(i) for i in range(25)])
+    s = w.summary()
+    assert alerts == [] and s["fails_24h"] == 0 and s["probes_24h"] == 25 and s["sources"] == 0
+    assert s["fails"][0]["probe"] == "Chrome" and len(s["fails"]) == 25           # listede görünür kalır
+    # benzer ama farklı olanlar sayılır: başka yerdeki chrome.exe, ağdan, farklı neden, farklı oturum türü
+    fake = [probe(100 + i, proc=r"C:\Users\kullanici\AppData\Local\Temp\chrome.exe") for i in range(10)]
+    alerts, _ = w.feed(fake)
+    assert len(alerts) == 1 and w.summary()["fails_24h"] == 10
+    assert logons._probe(probe(1, ip="192.168.1.20")) == ""
+    assert logons._probe(probe(1, sub="0xc0000064")) == ""
+    assert logons._probe(probe(1, lt="3")) == ""
+    assert logons._probe(probe(1, proc=chrome.upper())) == "Chrome"

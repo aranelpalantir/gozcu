@@ -36,11 +36,9 @@ class _GUID(ctypes.Structure):
     _fields_ = [("d1", ctypes.c_ulong), ("d2", ctypes.c_ushort), ("d3", ctypes.c_ushort), ("d4", ctypes.c_ubyte * 8)]
 
 
-def _program_data():
-    """C:\\ProgramData; ortam değişkeninden değil Windows'tan sorulur. Kullanıcı kendi ortamında ProgramData'yı
-    değiştirebilir; yönetici olarak çalışan Gözcü korumalı dosyalarını onun gösterdiği yere koymamalı."""
+def _known_folder(fid, fallback):
+    """Windows'un bilinen klasörü (SHGetKnownFolderPath); ortam değişkeninden değil Windows'tan sorulur."""
     try:
-        fid = _GUID(0x62AB5D82, 0xFDC1, 0x4DC3, (ctypes.c_ubyte * 8)(0xA9, 0xDD, 0x07, 0x0D, 0x1D, 0x49, 0x5D, 0x97))
         out = ctypes.c_wchar_p()
         sh = ctypes.windll.shell32
         sh.SHGetKnownFolderPath.argtypes = [ctypes.POINTER(_GUID), ctypes.c_ulong, ctypes.c_void_p,
@@ -53,10 +51,21 @@ def _program_data():
                 ctypes.windll.ole32.CoTaskMemFree(out)
     except (OSError, AttributeError):
         pass
-    return os.path.join(os.path.splitdrive(WINDIR)[0] + "\\", "ProgramData")
+    return os.path.join(os.path.splitdrive(WINDIR)[0] + "\\", fallback)
+
+
+def _program_data():
+    """C:\\ProgramData. Kullanıcı kendi ortamında ProgramData'yı değiştirebilir; yönetici olarak çalışan Gözcü korumalı
+    dosyalarını onun gösterdiği yere koymamalı."""
+    return _known_folder(_GUID(0x62AB5D82, 0xFDC1, 0x4DC3, (ctypes.c_ubyte * 8)(0xA9, 0xDD, 0x07, 0x0D, 0x1D, 0x49, 0x5D, 0x97)),
+                         "ProgramData")
 
 
 PROGRAMDATA = _program_data()
+PROGRAMFILES = _known_folder(_GUID(0x905E63B6, 0xC1BF, 0x494E, (ctypes.c_ubyte * 8)(0xB2, 0x9C, 0x65, 0xB7, 0x32, 0xD3, 0xD2, 0x1A)),
+                             "Program Files")
+PROGRAMFILES_X86 = _known_folder(_GUID(0x7C5A40EF, 0xA0FB, 0x4BFC, (ctypes.c_ubyte * 8)(0x87, 0x4A, 0xC0, 0xF2, 0xE0, 0xB9, 0xFA, 0x8E)),
+                                 "Program Files (x86)")
 
 
 # ---- güvenlik tanımlayıcısı (sahip + izinler) SDDL metni olarak

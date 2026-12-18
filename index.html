@@ -2233,7 +2233,8 @@ $("#secreload").onclick=()=>{ loadSec(true); loadBaseline(); loadLogons(); };
 async function loadLogons(){
   const el=$("#logons"); let d; try{ d=await api("/api/logons"); }catch(e){ el.innerHTML='<div class="empty">Okunamadı</div>'; return; }
   if(d.status!=="ok"){ el.innerHTML=`<div class="empty">${esc(d.status==="başlatılmadı"?"Henüz okunmadı: Gözcü açıldıktan yaklaşık bir dakika sonra listelenir.":d.status)}</div>`; $("#logoninfo").textContent="son 24 saat"; return; }
-  $("#logoninfo").textContent=`son 24 saat · ${d.fails_24h} deneme · ${d.sources} kaynak`+(d.fails_24h>d.fails.length?` · en yeni ${d.fails.length} gösteriliyor`:"");
+  const all=d.fails_24h+(d.probes_24h||0);
+  $("#logoninfo").textContent=`son 24 saat · ${d.fails_24h} deneme · ${d.sources} kaynak`+(d.probes_24h?` · ${d.probes_24h} tarayıcı parola denetimi`:"")+(all>d.fails.length?` · en yeni ${d.fails.length} gösteriliyor`:"");
   if(!d.fails.length){ el.innerHTML='<div class="empty">Son 24 saatte başarısız oturum açma yok ✓</div>'; return; }
   el.innerHTML='<div class="tw short" id="logontbl"></div>';
   const W={"bu bilgisayar":"","yerel ağ":"info","internet":"bad"};
@@ -2243,7 +2244,7 @@ async function loadLogons(){
     {k:"where",l:"Kaynak",f:r=>`<span class="tag ${W[r.where]||""}">${esc(r.where)}</span>`+(r.ip||r.ws?`<span class="sub mono">${esc([r.ip,r.ws&&r.ws!=="-"?r.ws:""].filter(Boolean).join(" · "))}</span>`:""),t:r=>[r.where,r.ip,r.ws].join(" ")},
     {k:"lt",l:"Oturum türü",f:r=>r.lt?`${esc(r.type||"tür")} <span class="dim">(${r.lt})</span>`:'<span class="dim">–</span>',t:r=>r.type},
     {k:"proc",l:"Süreç",f:r=>r.proc?`<span class="mono">${esc(r.proc)}</span>`:'<span class="dim">–</span>',t:r=>r.proc},
-    {k:"why",l:"Neden",f:r=>esc(r.why||"–")}],d.fails,{sort:"t"});
+    {k:"why",l:"Neden",f:r=>r.probe?`<span class="tag ok" title="${esc(r.probe)}, kayıtlı parolaları doldurmadan önce Windows hesabınızın parolası olup olmadığını boş parolayla dener. Program Files'taki gerçek ${esc(r.probe)} programından geldiği için saldırı sayılmaz ve uyarı üretmez.">${esc(r.probe)} parola denetimi</span>`:esc(r.why||"–"),t:r=>r.probe?r.probe+" parola denetimi":r.why}],d.fails,{sort:"t"});
 }
 $("#checks").addEventListener("click",async e=>{
   const ib=e.target.closest("[data-install]");

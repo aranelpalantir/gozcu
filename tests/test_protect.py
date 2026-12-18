@@ -296,7 +296,7 @@ def test_summary_lists_recent_failures_newest_first():
     f = w.summary()["fails"]
     assert [r["where"] for r in f] == ["internet", "yerel ağ", "bu bilgisayar"]
     assert f[2] == {"t": c.t - 120, "user": "kullanici", "ip": "", "ws": "", "where": "bu bilgisayar", "lt": 7,
-                    "type": "kilit açma", "proc": "LogonUI.exe", "why": "yanlış parola"}
+                    "type": "kilit açma", "proc": "LogonUI.exe", "why": "yanlış parola", "probe": ""}
     w.feed([ev(100 + i, c.t, ip="198.51.100.1") for i in range(logons.FAILS_SHOWN + 5)])
     s = w.summary()
     assert len(s["fails"]) == logons.FAILS_SHOWN and s["fails_24h"] == logons.FAILS_SHOWN + 8

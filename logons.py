@@ -5,8 +5,11 @@ Gözcü - oturum açma denemeleri (Windows Güvenlik olay günlüğü; yönetici
   - 4624 tür 10 (Uzak Masaüstü ile başarılı oturum): internetteki bir adresten -> uyarı, yerel ağdan -> bilgi
 """
 import ipaddress
+import os
 import time
 from collections import deque
+
+import syspath
 
 WINDOW = 600
 SOURCE_HIGH = 5
@@ -21,6 +24,13 @@ LOGON_TYPES = {2: "klavyeden", 3: "ağ", 4: "zamanlanmış görev", 5: "hizmet",
                9: "farklı kimlikle (runas /netonly)", 10: "Uzak Masaüstü", 11: "önbellek"}
 # eski parolayı saklamış bir görev ya da hizmet bu türlerle dener
 STORED_HINT = {4: "zamanlanmış görev", 5: "hizmet"}
+
+# Chrome ve Edge kayıtlı parolaları doldurmadan / göstermeden önce Windows hesabının parolası olup olmadığını anlamak için
+# boş parolayla oturum açmayı dener; hesabın parolası varsa Windows bunu "yanlış parola" (4625, tür 2) olarak yazar.
+# Yalnızca yöneticilerin yazabildiği Program Files'taki tarayıcıdan gelen bu kayıtlar saldırı sayılmaz (listede kalır).
+_BROWSERS = ((r"Google\Chrome\Application\chrome.exe", "Chrome"), (r"Microsoft\Edge\Application\msedge.exe", "Edge"))
+BROWSER_PATHS = {os.path.normcase(os.path.join(root, rel)): name
+                 for root in {syspath.PROGRAMFILES, syspath.PROGRAMFILES_X86} for rel, name in _BROWSERS}
 
 PS_QUERY = (
     # 4624 (başarılı oturum) dakikada onlarca kez yazılır (servisler); yalnızca Uzak Masaüstü (tür 10) ve
@@ -64,11 +74,22 @@ def _how(fs):
     return out
 
 
+def _probe(r):
+    """Tarayıcının boş parola denetimi mi? -> tarayıcı adı ya da ''"""
+    if str(r.get("id")) != "4625" or str(r.get("lt") or "") != "2":
+        return ""
+    if str(r.get("ip") or "").strip() not in LOCAL_SRC:
+        return ""
+    if str(r.get("sub") or r.get("st") or "").lower() != "0xc000006a":
+        return ""
+    return BROWSER_PATHS.get(os.path.normcase(str(r.get("proc") or "").strip()), "")
+
+
 def normalize(rows):
     out = []
     for r in rows or []:
         try:
-            out.append({"rid": int(r.get("rid") or 0), "id": int(r.get("id") or 0), "t": float(r.get("t") or 0),
+            out.append({"probe": _probe(r),"rid": int(r.get("rid") or 0), "id": int(r.get("id") or 0), "t": float(r.get("t") or 0),
                         "user": str(r.get("user") or "").strip() or "?", "ip": str(r.get("ip") or "").strip(),
                         "ws": str(r.get("ws") or "").strip(), "proc": _proc(r.get("proc")),
                         "lt": int(r.get("lt") or 0) if str(r.get("lt") or "").isdigit() else 0,
@@ -119,7 +140,7 @@ class LogonWatch:
                     events.append(("info", f"Uzak Masaüstü ile oturum açıldı: {r['user']} ← {src}"))
         while self.fails and self.fails[0]["t"] < now - 86400:
             self.fails.popleft()
-        recent = [f for f in self.fails if f["t"] >= now - WINDOW]
+        recent = [f for f in self.fails if f["t"] >= now - WINDOW and not f.get("probe")]
         by_src = {}
         for f in recent:
             by_src.setdefault("yerel" if f["ip"] in LOCAL_SRC else f["ip"], []).append(f)
@@ -142,10 +163,13 @@ class LogonWatch:
     def summary(self):
         now = self.clock()
         day = [f for f in self.fails if f["t"] >= now - 86400]
-        return {"status": self.status, "fails_24h": len(day), "sources": len({f["ip"] or f["ws"] for f in day}),
+        real = [f for f in day if not f.get("probe")]
+        return {"status": self.status, "fails_24h": len(real), "probes_24h": len(day) - len(real),
+                "sources": len({f["ip"] or f["ws"] for f in real}),
                 # Windows güvenlik günlüğü küçükse olaylar dakikalar içinde silinir; Gözcü'nün kopyası 24 saat durur
                 "fails": [{"t": f["t"], "user": f["user"], "ip": "" if f["ip"] in LOCAL_SRC else f["ip"], "ws": f["ws"],
                            "where": "bu bilgisayar" if f["ip"] in LOCAL_SRC else "internet" if _public(f["ip"]) else "yerel ağ",
-                           "lt": f["lt"], "type": LOGON_TYPES.get(f["lt"], ""), "proc": f["proc"], "why": f["why"]}
+                           "lt": f["lt"], "type": LOGON_TYPES.get(f["lt"], ""), "proc": f["proc"], "why": f["why"],
+                           "probe": f.get("probe", "")}
                           for f in day[-FAILS_SHOWN:]][::-1],
                 "rdp": [{"t": r["t"], "user": r["user"], "ip": r["ip"] or r["ws"]} for r in list(self.rdp)[-5:]][::-1]}

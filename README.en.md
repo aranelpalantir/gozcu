@@ -42,6 +42,7 @@ Country/ASN lookups use an offline database, so lookups never leave your machine
   (`!!_gozcu-yem-bas.docx`, `zzzz_gozcu-yem-son.xlsx`). If one is modified, renamed or deleted, that alone raises a high-priority alert; merely *reading* them
   (backup / sync tools) does not. Turning the option off deletes only the decoys Gözcü itself recorded and whose content it still wrote. The auto-suspend rule is unchanged.
 - **Root certificate watch:** a new trusted root CA (the clearest sign of HTTPS interception) raises an alert; Windows' automatic root updates are ignored.
+- **Telegram chat pairing:** if you leave the chat ID empty, Gözcü registers only the chat that sends your bot the pairing code shown in the panel (`/start 123456`) in a private chat; groups and channels are refused.
 - **Remote response from Telegram** (separate checkbox in the Telegram dialog, **off by default**): when on, alert messages get inline buttons — *Cut internet (15 min)*, *Suspend process* and *Mute* — received via `getUpdates` long polling. Only presses from the registered chat are accepted; each button carries only a random, per-alert, single-use token that expires after 30 minutes and is held server-side (no pid or command ever goes into the button data); suspend re-verifies that the pid is still the same process (creation time + name) and never touches protected system processes; at most 5 remote actions per hour; every action is logged as an event and answered in Telegram. Killing processes, deleting rules and changing the PIN or settings are never offered remotely. Anyone with access to your Telegram account or phone can press these buttons.
 - **Failed logons** (admin): repeated failed logons, password spraying and Remote Desktop logons from the internet raise alerts. Alerts name the logon type and the calling process; the last 24 hours of failures are listed under Security Check.
 - **USB:** a never-seen keyboard raises an alert (BadUSB keystroke injectors); USB drive insert/remove is logged.
@@ -50,7 +51,7 @@ Country/ASN lookups use an offline database, so lookups never leave your machine
   (e.g. `node_modules` links) are removed as links only; their targets are never touched.
 - **Installed programs:** version, publisher, install date and size, a “last 7 days” filter, and uninstall via the program's own uninstaller.
 - **Local network:** a persistent device inventory (vendor from the offline IEEE list, names, your labels, “known device”), an alert for every never-seen
-  device, gateway impersonation (ARP spoofing) detection, and the ports devices have opened to the internet on your router via UPnP. *Scan network* and
+  device, gateway impersonation (ARP spoofing) detection, and the ports devices have opened to the internet on your router via UPnP (only a UPnP reply from the default gateway counts as the router; each router's mappings are remembered separately). *Scan network* and
   *check ports* run only when you click them, only on your own LAN; on networks Windows marks as Public they require an explicit “this is my network”
   confirmation tied to the network name and the router's MAC. Internet hosts are never scanned. Wi-Fi encryption (open / WEP / TKIP) is checked too.
 - **Address inspector:** click any IP or domain (or type one in the command palette) to see what Gözcü already knows offline — country/ASN, known names,

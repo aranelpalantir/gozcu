@@ -66,7 +66,7 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
 - **Bağlantı haritası** (Ağ sekmesi): hangi program hangi internet adresine bağlı, üzerine gelince ilişkiler vurgulanır.
 - **Disk haritası** (treemap): tarama sonucunu alan olarak gösterir; kareye tıklayıp alt klasöre inebilir, “↑ Üst klasör” ile geri çıkabilirsiniz.
 - **Değişiklik tespiti** (Güvenlik Kontrolü): “Şimdiki durumu referans al” → sonradan eklenen/silinen/değişen başlangıç öğeleri, görevler, servisler, dinleyen portlar, ağ cihazları ve gelen izin kuralları listelenir (`baseline.json` olarak yerelde saklanır).
-- **CSV dışa aktarma**: tablo araç çubuklarındaki “⬇ CSV” (filtrelenmiş kayıtlar, Excel uyumlu).
+- **CSV dışa aktarma**: tablo araç çubuklarındaki “⬇ CSV” (filtrelenmiş kayıtlar, Excel uyumlu; `=`, `+`, `-`, `@` ile başlayan hücreler formül olarak çalışmaz).
 - **Uzun süreli kaynak geçmişi** (Genel Bakış → *Grafik aralığı*): CPU, bellek ve ağ grafikleri canlı (6 dk) yanında **1 saat / 24 saat / 7 gün** gösterir.
   Dakikalık ortalamalar `reshist.jsonl` dosyasında 7 gün tutulur; Gözcü yeniden başlasa da geçmiş kalır. CPU için dakikadaki en yüksek değer ayrıca çizilir.
 - **Program bazlı geçmiş**: aynı aralık seçiliyken *Bu aralıkta en çok CPU kullanan programlar* kartı çıkar: program başına ortalama CPU, en yüksek
@@ -111,7 +111,8 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
   - *Ağ geçidi taklidi (ARP zehirlenmesi):* yönlendiricinin MAC adresi bu ağda ilk görülenden başka bir adrese geçerse yüksek öncelikli uyarı; aynı MAC başka
     bir adreste de görünürse ayrıca uyarı. Kafe ve otel ağlarında trafiğin başka bir cihaz üzerinden geçirilmesini yakalar.
   - *Yönlendiricide internete açılmış portlar (UPnP):* ağdaki cihazların yönlendiriciye sormadan internete açtığı portlar 15 dakikada bir okunur;
-    yeni açılan port uyarı üretir. Yalnızca yerel ağdaki yönlendiriciyle konuşulur.
+    yeni açılan port uyarı üretir. Yalnızca varsayılan ağ geçidinden gelen UPnP yanıtı yönlendirici sayılır ve yalnızca onunla konuşulur;
+    her yönlendiricinin kayıtları ayrı hatırlanır.
   - *Ağı tara* ve *Portlarına bak* yalnızca siz bastığınızda, yalnızca kendi yerel ağınızda çalışır: alt ağdaki adreslere ARP isteği gönderilir, seçilen
     cihazda yaygın portlar (Telnet, SMB, RDP, VNC, kamera akışı, MQTT, yazıcı…) denenir ve riskliler işaretlenir. Windows'un “Ortak” saydığı ağlarda
     ancak siz “Bu benim ağım” derseniz çalışır; bu onay ağ adına ve yönlendiricinin MAC adresine bağlıdır. İş yerinde ya da başkasının ağında
@@ -203,7 +204,8 @@ Panel normal kullanıcıyla da çalışır; sol alttaki **“Yönetici olarak ye
 - **Yedekle / geri yükle:** `netsh advfirewall export/import` ile tüm ilke `backups/` klasörüne alınır; riskli işlemlerden önce otomatik yedek.
 - **Değişiklik izleme:** profil kapatılması, varsayılan gelen eylemin değişmesi, yeni gelen izin kuralı, silinen engeller (panel kapalıyken olanlar dahil) uyarı üretir.
 - **İnterneti kes / ülke engelle / program engelle:** tek tıkla ve geri alınabilir.
-- **Telegram bildirimleri:** üst çubuktaki *✈ Telegram*; bot token'ı Windows DPAPI ile şifreli saklanır, hız sınırı vardır.
+- **Telegram bildirimleri:** üst çubuktaki *✈ Telegram*; bot token'ı Windows DPAPI ile şifreli saklanır, hız sınırı vardır. Sohbet kimliğini
+  kendiniz yazmazsanız Gözcü yalnızca botunuza birebir sohbette panelde gösterilen eşleme koduyla (`/start 123456`) yazılan mesajın sohbetini kaydeder.
 - **Telegram'dan uzaktan müdahale** (Telegram penceresinde ayrı bir onay kutusu; **varsayılan kapalı**): açıksa uyarı mesajlarının altına satır içi düğmeler eklenir: *İnterneti kes (15 dk)*, *İşlemi askıya al* (uyarıda işlem varsa) ve *Sustur*. Basışlar Telegram'ın `getUpdates` uzun yoklamasıyla alınır (yalnızca bu seçenek açıkken Gözcü Telegram'ı sürekli yoklar). Güvenlik kuralları: yalnızca **kayıtlı sohbetten** (özel sohbette ayrıca kayıtlı kişiden) gelen basışlar kabul edilir; her düğmenin verisi o uyarıya özel, sunucuda tutulan, **tek kullanımlık, 30 dakikada süresi dolan rastgele bir belirteçtir** (pid ya da komut düğmeye yazılmaz, bu yüzden düğme verisi sahtelenip başka bir işleme yönlendirilemez); askıya alma, pid'nin hâlâ **aynı işlem** olduğunu (oluşturulma zamanı + ad) doğrular ve korumalı sistem işlemlerine dokunmaz; saatte en çok **5** uzaktan eylem yapılır; her eylem olay günlüğüne yazılır ve sonucu Telegram'a yanıtlanır. İnterneti kesmek Telegram'ın kendi bağlantısını da keseceği için eylem önce duyurulur ve 15 dakika sonra kendiliğinden açılır (panelden daha erken de açılır; yönetici gerekir). Sonlandırma, kural silme, PIN ya da ayar değiştirme gibi eylemler uzaktan **sunulmaz**. Uyarı: Telegram hesabınıza ya da telefonunuza erişen biri bu düğmelere basabilir; bunu kabul etmiyorsanız açmayın. Bot belirteci saklama biçimi değişmedi (DPAPI).
 - **Günlük Telegram özeti:** aynı pencerede bir saat (0–23) seçerseniz günde bir kez tek mesaj gelir: son 24 saatin uyarıları, sistemde ne değişti
   (yeni program, yeni cihaz, yeni başlangıç/görev/servis kaydı, hosts ve güvenlik duvarı değişiklikleri), CPU/bellek, dolmak üzere olan diskler ve

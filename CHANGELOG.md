@@ -4,13 +4,25 @@ Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürü
 
 ## v0.7.4
 
-Güvenlik denetiminde bulunan iki sorunun düzeltmesi.
+Güvenlik denetiminde bulunan sorunların düzeltmesi ve sertleştirmeler.
 
 ### Düzeltildi
 
 - **“Yeniden başlatınca sil” bağlantı noktalarının içine giriyordu**: silinmek üzere seçilen klasörün içinde bir bağlantı noktası (junction; ör. `node_modules` bağlantıları) varsa, bağlantının gösterdiği klasörün içeriği de Windows açılırken siliniyordu. Artık bağlantının yalnızca kendisi silinir, gösterdiği yere dokunulmaz. Silinmek üzere seçilen yolun kendisi bir bağlantıysa da yalnızca bağlantı silinir.
 - **Geçici dosya temizliği bağlantı noktalarını izliyordu**: Disk sekmesindeki temizlik, örneğin `C:\Windows\Temp` altına aynı bilgisayardaki başka bir hesabın koyduğu bir bağlantı üzerinden, Gözcü yönetici olarak çalışırken başka bir klasördeki eski dosyaları silebiliyordu. Artık bağlantıların içine girilmiyor ve yalnızca gerçekten temizlenen klasörün içinde kalan dosyalar siliniyor. Temizlik ekranındaki boyutlar da bağlantıların hedefini artık saymıyor.
 - **PIN klasörünün izinleri**: yönetici olarak çalışan Gözcü PIN özetini `%ProgramData%\Gozcu` klasöründe tutar. Bu klasörü PIN konmadan önce başka bir standart hesap oluşturup kendine izin bırakmışsa bu izin kalıyordu; o hesap PIN dosyasını silerek PIN'i kapatabiliyordu. Artık klasörün izinleri her açılışta bütünüyle yeniden yazılıp (yalnızca Yöneticiler ve SYSTEM) geri okunarak doğrulanıyor. Doğrulanamazsa panel kilitli kalıyor ve nedeni gösteriliyor; PIN dosyasının silinmesi de yalnızca doğrulanmış klasörde PIN'i kaldırıyor. Klasörün yeri artık ortam değişkeninden değil Windows'tan alınıyor.
+- **Telegram sohbeti yanlış kişiye bağlanabiliyordu**: sohbet kimliği boş bırakılınca Gözcü botun son gelen mesajının sohbetini kaydediyordu; bot adınızı bilen biri sizden önce yazarsa uyarılar ona gidebiliyordu. Artık Telegram penceresinde bir eşleme kodu gösteriliyor ve yalnızca botunuza birebir sohbette bu kodla (`/start 123456`) yazılan mesajın sohbeti kaydediliyor. Gruplar ve kanallar kabul edilmiyor; kod her eşlemeden sonra değişiyor.
+- **UPnP denetimi sahte bir cihaza kanabiliyordu**: ağdaki herhangi bir cihaz kendini yönlendirici gibi tanıtırsa gerçek yönlendiricide yeni açılan portlar görünmüyordu. Artık yalnızca varsayılan ağ geçidinden gelen yanıt kabul ediliyor. Her yönlendiricinin kayıtları ayrı tutuluyor; başka bir ağa gidip dönünce aradaki yeni kayıtlar için de uyarı çıkıyor.
+- **Başka bir program kendini “çalışan Gözcü” gibi gösterebiliyordu**: Gözcü açılırken aynı portlarda Gözcü gibi yanıt veren her program çalışan Gözcü sayılıyor ve Gözcü başlamıyordu. Artık portu dinleyen programın aynı hesapta çalışan Gözcü olduğu da denetleniyor; değilse uyarı veriliyor ve Gözcü başka bir portta normal başlıyor. Yeniden başlatmada eski port boşalmazsa da Gözcü sessizce kapanmıyor.
+
+### Sertleştirme
+
+- Fidye yazılımı uyarısında otomatik askıya alma, işlemi durdurmadan hemen önce bunun hâlâ seçilen işlem olduğunu ve sizin hesabınıza ait olduğunu doğruluyor.
+- Yönetici olarak dokunulan sistem klasörleri (hosts dosyası, Windows geçici dosyaları, güvenlik duvarı logu) ortam değişkeninden değil Windows'tan alınıyor.
+- CSV dışa aktarımında `=`, `+`, `-`, `@` ile başlayan hücreler Excel'de formül olarak çalışmıyor.
+- Güvenlik duvarı yedeğini silmek yönetici gerektiriyor; Gözcü'nün kural değişikliği kayıtları okunurken biçimleri denetleniyor.
+- Klasör yazılabilirliği denetlenemediğinde güvenli sayılmıyor.
+- Sürüm derlemesi: GitHub Actions adımları sabit sürümlere bağlandı, etiket adı betiğe gömülmüyor.
 
 ## v0.7.3
 

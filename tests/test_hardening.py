@@ -693,3 +693,34 @@ def test_browser_blank_password_probe_is_listed_but_not_alerted():
     assert logons._probe(probe(1, sub="0xc0000064")) == ""
     assert logons._probe(probe(1, lt="3")) == ""
     assert logons._probe(probe(1, proc=chrome.upper())) == "Chrome"
+
+
+def test_rule_limited_to_internal_interface_is_not_open():
+    exe = r"c:\windows\system32\svchost.exe"
+    wsl = {**_fw_rule("HNS Container Networking - DNS (UDP-In)", 7), "proto": "UDP", "lport": "53", "app": "",
+           "ifaces": ["vEthernet (WSL (Hyper-V firewall))"]}
+    out = frozenset({"ethernet"})
+    st, names = sysdash.fw_classify([wsl], "UDP", 53, exe, mask=6, outside=out)
+    assert st == "restricted" and "yalnızca arayüz: vEthernet" in names[0]
+    assert sysdash.fw_classify([{**wsl, "ifaces": ["Ethernet"]}], "UDP", 53, exe, mask=6, outside=out)[0] == "allowed"
+    assert sysdash.fw_classify([wsl], "UDP", 53, exe, mask=6, outside=None)[0] == "allowed"   # ağ geçidi bilinmiyor
+    # yalnızca iç arayüzdeki engel kuralı, dışarıya açık bir izin kuralını kapatmaz
+    allow = {**wsl, "name": "Açık", "ifaces": []}
+    block = {**wsl, "name": "Engel", "action": "block"}
+    assert sysdash.fw_classify([allow, block], "UDP", 53, exe, mask=6, outside=out)[0] == "allowed"
+    assert sysdash.fw_classify([allow, {**block, "ifaces": ["Ethernet"]}], "UDP", 53, exe, mask=6, outside=out)[0] == "blocked"
+
+
+def test_only_real_package_folders_count_as_store_apps():
+    pf = syspath.PROGRAMFILES
+    assert sysdash.is_packaged(os.path.join(pf, r"WindowsApps\Uygulama_1.0_x64__abc\uygulama.exe"))
+    assert sysdash.is_packaged(os.path.join(syspath.WINDIR, r"SystemApps\Paket_cw5n1h2txyewy\a.exe"))
+    for p in (r"C:\Users\kullanici\AppData\Local\Microsoft\WindowsApps\kotu.exe", r"D:\WindowsApps\kotu.exe",
+              os.path.join(pf, r"WindowsAppsX\kotu.exe"), os.path.join(pf, r"WindowsApps\..\Kotu\kotu.exe"), "", None):
+        assert not sysdash.is_packaged(p)
+    p = {"pid": 1, "exe": os.path.join(pf, r"WindowsApps\Uygulama\uygulama.exe"), "flags": [], "created": 0}
+    sysdash.SIG[p["exe"].lower()] = {"s": "Package", "n": "Mağaza paketi"}
+    try:
+        assert sysdash.risk_of(p, {"pub": 1})[0] == 0
+    finally:
+        sysdash.SIG.pop(p["exe"].lower(), None)

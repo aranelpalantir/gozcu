@@ -159,6 +159,7 @@ def test_entropy_and_packaged():
     assert etwnet._entropy("") == 0.0 and etwnet._entropy("aaaa") == 0.0
     assert etwnet._entropy("x7f9q2kd8zp1") > etwnet._entropy("google")
     assert etwnet.is_packaged(r"C:\Program Files\WindowsApps\x\y.exe") and not etwnet.is_packaged(r"C:\x\y.exe")
+    assert not etwnet.is_packaged(r"C:\Users\kullanici\AppData\Local\Microsoft\WindowsApps\y.exe")
 
 
 # ---- ısı ve güç

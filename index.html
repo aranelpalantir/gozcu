@@ -883,6 +883,7 @@ const FLAGTXT = { susp_path:["bad","Şüpheli klasör"], masquerade:["bad","Sist
 const flags = arr => (arr||[]).map(f=>FLAGTXT[f]?`<span class="tag ${FLAGTXT[f][0]}">${FLAGTXT[f][1]}</span>`:"").join("");
 function sigTag(s){ if(!s) return '<span class="dim">–</span>'; if(s==="?") return '<span class="dim">kontrol…</span>';
   if(s==="Valid") return '<span class="tag ok">İmzalı</span>'; if(s==="NotSigned") return '<span class="tag warn">İmzasız</span>';
+  if(s==="Package") return '<span class="tag ok" title="Microsoft Store / MSIX paketi: imza exe\'nin içinde değil paketin kendisindedir; Windows kurarken doğrular. Yalnızca Program Files\\WindowsApps ve Windows\\SystemApps klasörleri sayılır.">Mağaza paketi</span>';
   if(s==="HashMismatch") return '<span class="tag bad">Bozuk imza</span>'; if(s==="NotTrusted") return '<span class="tag bad">Güvenilmeyen</span>'; return `<span class="tag">${esc(s)}</span>`; }
 const _rn = (()=>{ try{ return new Intl.DisplayNames(["tr"],{type:"region"}); }catch(e){ return null; } })();
 const ccName = cc => { if(!cc) return ""; try{ return (_rn&&_rn.of(cc))||cc; }catch(e){ return cc; } };
@@ -1528,7 +1529,7 @@ $("#ahtable").addEventListener("click",e=>{ const b=e.target.closest("[data-inc]
   const g=(INCG?.groups||[]).find(x=>x.key===b.dataset.inc); if(g) openIncident(g); });
 let INCD=null;
 const INC_LVL={high:"Yüksek",warn:"Orta",info:"Bilgi"};
-const sigText=s=>s?`${({Valid:"İmzalı",NotSigned:"İmzasız",HashMismatch:"Bozuk imza",NotTrusted:"Güvenilmeyen"})[s.s]||s.s||""} ${s.n||""}`.trim():"bilinmiyor";
+const sigText=s=>s?`${({Valid:"İmzalı",NotSigned:"İmzasız",Package:"Mağaza paketi",HashMismatch:"Bozuk imza",NotTrusted:"Güvenilmeyen"})[s.s]||s.s||""} ${s.n||""}`.trim():"bilinmiyor";
 const addrText=a=>[a.ip+(a.port?":"+a.port:""), a.host, a.cc?(a.cc+" "+ccName(a.cc)):"", a.org].filter(Boolean).join(" · ");
 async function openIncident(g){
   $("#drawer").classList.add("on"); $("#dtitle").textContent="Olay dosyası: "+g.name; $("#dbody").innerHTML='<div class="prog"><i></i></div>';

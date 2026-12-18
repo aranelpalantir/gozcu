@@ -531,6 +531,8 @@ def _sig_worker():
                     cn = signer
                     if "CN=" in signer:
                         cn = signer.split("CN=", 1)[1].split(",")[0].strip('"')
+                    if status == "NotSigned" and is_packaged(p):
+                        status, cn = "Package", "Mağaza paketi"
                     SIG[p.lower()] = {"s": status, "n": cn}
                     _sig_fail.pop(p.lower(), None)
                     got.add(p)
@@ -549,6 +551,9 @@ def _sig_worker():
                 os.remove(tmp)
             except OSError:
                 pass
+
+
+is_packaged = syspath.is_packaged      # yalnızca gerçek (yöneticiye ait) paket klasörleri
 
 
 def sig_of(path):
@@ -1056,9 +1061,8 @@ class Monitor(threading.Thread):
                                    f'Geçici/şüpheli klasördeki program internete bağlanıyor: {r["exe"]}',
                                    pid=r["pid"], name=r["name"])
                 s = sig_of(r["exe"])
-                packaged = "\\windowsapps\\" in r["exe"].lower() or "\\systemapps\\" in r["exe"].lower()
-                if s and s["s"] in ("NotSigned", "HashMismatch", "NotTrusted") and not (s["s"] == "NotSigned" and packaged):
-                    # Mağaza/MSIX uygulamaları katalogla imzalanır; exe "NotSigned" görünür ama imzasız değildir
+                # Mağaza/MSIX paketleri sig_of'ta "Package" olarak gelir (yalnızca gerçek paket klasörlerinde)
+                if s and s["s"] in ("NotSigned", "HashMismatch", "NotTrusted"):
                     self.add_alert(("unsigned", r["exe"].lower()), "warn" if s["s"] == "NotSigned" else "high",
                                    f'İmzasız program internete bağlanıyor ({s["s"]}): {r["exe"]}',
                                    pid=r["pid"], name=r["name"])
@@ -1531,7 +1535,7 @@ def fw_rules():
         "$p = New-Object -ComObject HNetCfg.FwPolicy2; $p.Rules | ForEach-Object {"
         " [pscustomobject]@{ n=$_.Name; app=$_.ApplicationName; svc=$_.ServiceName; pr=$_.Protocol;"
         " lp=$_.LocalPorts; rp=$_.RemotePorts; la=$_.LocalAddresses; ra=$_.RemoteAddresses;"
-        " d=$_.Direction; a=$_.Action; e=$_.Enabled; pf=$_.Profiles; g=$_.Grouping } }"
+        " d=$_.Direction; a=$_.Action; e=$_.Enabled; pf=$_.Profiles; g=$_.Grouping; if=@($_.Interfaces) } }"
         " | ConvertTo-Json -Compress", timeout=120)
     protos = {6: "TCP", 17: "UDP", 1: "ICMPv4", 58: "ICMPv6", 256: "Tümü", 2: "IGMP", 47: "GRE", 41: "IPv6"}
     out = []
@@ -1561,6 +1565,7 @@ def fw_rules():
             "dir": "in" if r.get("d") == 1 else "out",
             "action": "allow" if r.get("a") == 1 else "block",
             "enabled": bool(r.get("e")), "profiles": ", ".join(profs), "pfmask": (pf & 7) or 7,
+            "ifaces": [str(x) for x in (r.get("if") if isinstance(r.get("if"), list) else [r.get("if")]) if x],
             "group": "" if g.startswith("@") else g,
             "sysdash": g == "SysDash",
         })
@@ -2566,7 +2571,7 @@ def _raddr_scope(raddr):
     return best
 
 
-_FWV = {"fw": None, "n": -1, "mask": 7, "allow": [], "block": [], "memo": {}}
+_FWV = {"fw": None, "n": -1, "mask": 7, "outside": None, "allow": [], "block": [], "memo": {}}
 _NET_CAT_MASK = {"domainauthenticated": 1, "private": 2, "public": 4}
 
 
@@ -2579,17 +2584,36 @@ def active_profile_mask():
     return m or 7
 
 
-def fw_classify(fw, proto, port, exe, mask=None):
+def outside_ifaces():
+    """Varsayılan ağ geçidi olan (dışarıya çıkan) arayüzlerin adları; bilinmiyorsa None (temkinli: her kural sayılır)."""
+    gws = CACHE["gateways"].v
+    names = frozenset(str(g.get("nic") or "").lower() for g in gws or [] if isinstance(g, dict) and g.get("nic"))
+    return names or None
+
+
+def _iface_scope(r, outside):
+    """Kural belirli arayüzlerle sınırlıysa ve bunların hiçbiri dışarıya çıkmıyorsa (WSL / Hyper-V sanal kartı, Tailscale)
+    -> o arayüzlerin adları; değilse None."""
+    ifs = r.get("ifaces") or []
+    if not ifs or outside is None:
+        return None
+    return None if any(i.lower() in outside for i in ifs) else ifs
+
+
+def fw_classify(fw, proto, port, exe, mask=None, outside=False):
     """Gelen trafik icin guvenlik duvari durumu: (blocked|restricted|allowed|default, kural adlari).
     Yalnızca bağlı ağların profilinde geçerli kurallar sayılır: yalnızca "Etki alanı" profilindeki bir izin kuralı,
     etki alanına bağlı olmayan bir bilgisayarda hiçbir zaman devreye girmez.
     Ayni kural listesi icin sonuclar onbellege alinir (listener sayisi cok)."""
     mask = active_profile_mask() if mask is None else mask
-    if _FWV["fw"] is not fw or _FWV["n"] != len(fw) or _FWV["mask"] != mask:
+    outside = outside_ifaces() if outside is False else outside
+    if _FWV["fw"] is not fw or _FWV["n"] != len(fw) or _FWV["mask"] != mask or _FWV["outside"] != outside:
         live = [r for r in fw if r["dir"] == "in" and r["enabled"] and r.get("pfmask", 7) & mask]
-        _FWV.update(fw=fw, n=len(fw), mask=mask, memo={},
+        # belirli arayüzlerle sınırlı engel kuralı, dışarıya çıkan bütün arayüzleri kapsamıyorsa portu kapatmış sayılmaz
+        _FWV.update(fw=fw, n=len(fw), mask=mask, outside=outside, memo={},
                     allow=[r for r in live if r["action"] == "allow"],
-                    block=[r for r in live if r["action"] == "block"])
+                    block=[r for r in live if r["action"] == "block"
+                           and (not r.get("ifaces") or (outside is not None and outside <= {i.lower() for i in r["ifaces"]}))])
     exe_l = (exe or "").lower()
     mk = (proto, port, exe_l)
     hit = _FWV["memo"].get(mk)
@@ -2613,13 +2637,16 @@ def fw_classify(fw, proto, port, exe, mask=None):
         res = ("blocked", blk[:3])
     elif ar:
         # en genis kuralin kapsami belirler: internet (herkes) > yerel ag > belirli adresler (ör. Tailscale)
-        top = max((_raddr_scope(r["raddr"]) for r in ar), key=_SCOPE_RANK.get)
+        # yalnızca dışarıya çıkmayan arayüzlerle sınırlı kural "belirli adresler" gibidir (WSL sanal kartı)
+        scope = lambda r: "limited" if _iface_scope(r, _FWV["outside"]) else _raddr_scope(r["raddr"])  # noqa: E731
+        top = max((scope(r) for r in ar), key=_SCOPE_RANK.get)
         if top == "internet":
             res = ("allowed", [r["name"] for r in ar[:3]])
         elif top == "lan":
             res = ("lan", [f'{r["name"]} → {r["raddr"][:60]}' for r in ar[:3]])
         else:
-            res = ("restricted", [f'{r["name"]} → {r["raddr"][:60]}' for r in ar[:3]])
+            res = ("restricted", [f'{r["name"]} → ' + (f'yalnızca arayüz: {", ".join(_iface_scope(r, _FWV["outside"]))}'[:80]
+                                                     if _iface_scope(r, _FWV["outside"]) else r["raddr"][:60]) for r in ar[:3]])
     else:
         res = ("default", [])
     _FWV["memo"][mk] = res

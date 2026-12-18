@@ -64,6 +64,18 @@ def _program_data():
 PROGRAMDATA = _program_data()
 PROGRAMFILES = _known_folder(_GUID(0x905E63B6, 0xC1BF, 0x494E, (ctypes.c_ubyte * 8)(0xB2, 0x9C, 0x65, 0xB7, 0x32, 0xD3, 0xD2, 0x1A)),
                              "Program Files")
+# Mağaza / MSIX paketleri: exe'nin kendisinde imza yoktur, paket imzalıdır ve Windows kurarken doğrular. Yalnızca
+# yöneticilerin (TrustedInstaller) yazabildiği gerçek paket klasörleri sayılır; adında "WindowsApps" geçen başka bir klasör
+# (ör. kullanıcının yazabildiği %LOCALAPPDATA%\Microsoft\WindowsApps) sayılmaz.
+def _package_dirs():
+    return tuple(os.path.normcase(os.path.join(d, "")) for d in (os.path.join(PROGRAMFILES, "WindowsApps"),
+                                                                 os.path.join(WINDIR, "SystemApps")))
+
+
+def is_packaged(path):
+    return bool(path) and os.path.normcase(os.path.normpath(str(path))).startswith(_package_dirs())
+
+
 PROGRAMFILES_X86 = _known_folder(_GUID(0x7C5A40EF, 0xA0FB, 0x4BFC, (ctypes.c_ubyte * 8)(0x87, 0x4A, 0xC0, 0xF2, 0xE0, 0xB9, 0xFA, 0x8E)),
                                  "Program Files (x86)")
 

@@ -2,6 +2,13 @@
 
 Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürüm sayfasındaki notlar bu dosyadaki ilgili bölümden alınır.
 
+## v0.7.5
+
+### Düzeltildi
+
+- **Yalnızca etki alanında geçerli kurallar portu açık gösteriyordu**: bir portun dışarıdan erişilebilir olup olmadığı hesaplanırken güvenlik duvarı kuralının hangi ağ profilinde (Etki alanı / Özel / Genel) geçerli olduğuna bakılmıyordu. Örneğin yalnızca Etki alanı profilindeki “Uzaktan Yardım (DCOM-Gelen)” kuralı, şirket ağına bağlı olmayan bir bilgisayarda 135 numaralı portu “internet dahil herkese açık” ve yüksek riskli gösteriyordu. Artık yalnızca bağlı ağlarınızın profillerinde geçerli kurallar sayılıyor; profiller okunamazsa eskisi gibi bütün kurallar sayılıyor.
+- **Chrome'un parola denetimi parola denemesi gibi görünüyordu**: Chrome ve Edge, kayıtlı parolaları doldurmadan önce Windows hesabınızın parolası olup olmadığını boş parolayla dener; Windows bunu başarısız oturum açma olarak yazar ve Gözcü günde onlarca “yanlış parola” gösteriyordu. Program Files'taki gerçek Chrome ya da Edge'den gelen bu kayıtlar artık uyarı üretmiyor ve deneme sayısına katılmıyor; listede “Chrome parola denetimi” olarak görünmeye devam ediyor. Başka bir klasördeki chrome.exe ya da ağdan gelen denemeler eskisi gibi sayılıyor.
+
 ## v0.7.4
 
 Güvenlik denetiminde bulunan sorunların düzeltmesi ve sertleştirmeler.

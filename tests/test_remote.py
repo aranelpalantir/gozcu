@@ -342,3 +342,42 @@ def test_netcut_without_admin_reports_error_instead_of_raising(sd, monkeypatch):
     monkeypatch.setattr(sd, "ADMIN", False)
     ok, text = sd._tg_action("netcut", {})
     assert not ok and "yönetici" in text
+
+
+# ---------------------------------------------------------------- sohbet kimliğinin otomatik bulunması
+def _auto(tmp_path, updates):
+    n = notify.Notifier(str(tmp_path / "telegram.json"), "H")
+    n.token = "123:ABC"
+    fake = FakeTelegram()
+    fake.updates = [updates(n.pair_code)]
+    n.urlopen = fake
+    return n, n.configure(token="", chat="", min_level="high", enabled=True, remote_on=True)
+
+
+def test_auto_chat_requires_pairing_code_in_private_chat(tmp_path):
+    n, (ok, err) = _auto(tmp_path, lambda code: [
+        {"update_id": 1, "message": {"chat": {"id": 111, "type": "private"}, "from": {"id": 111}, "text": f"/start {code}"}},
+        {"update_id": 2, "message": {"chat": {"id": 333, "type": "private"}, "from": {"id": 333}, "text": "/start"}},
+        {"update_id": 3, "message": {"chat": {"id": -100222, "type": "supergroup"}, "from": {"id": 999},
+                                     "text": f"/start {code}"}},
+    ])
+    assert ok, err
+    assert n.chat == "111"                                   # en yeni güncelleme değil, kodu yazan özel sohbet
+
+
+def test_auto_chat_rejects_strangers_groups_and_channels(tmp_path):
+    n, (ok, err) = _auto(tmp_path, lambda code: [
+        {"update_id": 1, "message": {"chat": {"id": 333, "type": "private"}, "from": {"id": 333}, "text": "/start"}},
+        {"update_id": 2, "message": {"chat": {"id": 444, "type": "private"}, "from": {"id": 444}, "text": "/start 000000x"}},
+        {"update_id": 3, "my_chat_member": {"chat": {"id": -100222, "type": "supergroup"}, "from": {"id": 999}}},
+        {"update_id": 4, "channel_post": {"chat": {"id": -100555, "type": "channel"}, "text": f"{code}"}},
+    ])
+    assert not ok and "/start" in err and n.chat == "" and n.remote is False
+
+
+def test_pairing_code_changes_after_use(tmp_path):
+    used = []
+    n, (ok, _) = _auto(tmp_path, lambda code: used.append(code) or [
+        {"update_id": 1, "message": {"chat": {"id": 111, "type": "private"}, "text": f"/start {code}"}}])
+    assert ok and n.chat == "111" and len(n.pair_code) == 6 and n.status()["pair_code"] == n.pair_code
+    assert n.pair_code != used[0]                            # aynı kod ikinci kez işe yaramaz

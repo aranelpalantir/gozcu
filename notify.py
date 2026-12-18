@@ -13,6 +13,7 @@ import ctypes
 import json
 import os
 import queue
+import secrets
 import threading
 import time
 import traceback
@@ -67,6 +68,7 @@ class Notifier(threading.Thread):
         self.make_buttons = self.on_action = self.on_audit = None      # sysdash.py bağlar
         self.urlopen = urllib.request.urlopen     # testlerde sahte açıcı verilir
         self._offset = None
+        self.pair_code = self._new_code()      # sohbet kimliği otomatik bulunurken bota yazılması gereken kod
         self.remote_err = ""
         self.q = queue.Queue(maxsize=200)
         self.sent_times = deque()
@@ -102,8 +104,25 @@ class Notifier(threading.Thread):
             json.dump(d, f)
         os.replace(tmp, self.path)
 
+    @staticmethod
+    def _new_code():
+        return f"{secrets.randbelow(10 ** 6):06d}"
+
+    def _find_chat(self, ups):
+        """Eşleme kodunu yazan özel sohbeti bulur. Yalnızca birebir (private) sohbetten gelen ve panelde gösterilen
+        kodu içeren mesaj kabul edilir: bota en son kim yazarsa yazsın, bir gruba / kanala eklense de bağlanmaz."""
+        for u in reversed(ups):
+            m = u.get("message") or {}
+            chat = m.get("chat") or {}
+            if chat.get("type") != "private" or not chat.get("id"):
+                continue
+            if self.pair_code in str(m.get("text") or "").split():
+                return str(chat["id"])
+        return ""
+
     def status(self):
         return {"configured": bool(self.token and self.chat), "has_token": bool(self.token), "chat": self.chat,
+                "pair_code": self.pair_code,
                 "enabled": self.enabled, "min": self.min, "bot": self.bot, "last_ok": self.last_ok,
                 "last_err": self.last_err, "sent": self.sent, "remote": self.remote, "remote_err": self.remote_err,
                 "remote_left": self.limiter.left()}
@@ -140,19 +159,15 @@ class Notifier(threading.Thread):
             ch = str(chat or "").strip() or self.chat
             if not ch:
                 try:
-                    ups = self._call(tok, "getUpdates", {"limit": 20, "allowed_updates": json.dumps(
-                        ["message", "channel_post", "my_chat_member", "callback_query"])}).get("result", [])
+                    ups = self._call(tok, "getUpdates", {"limit": 100, "allowed_updates": json.dumps(
+                        ["message", "callback_query"])}).get("result", [])
                 except RuntimeError as e:
                     return False, f"Sohbet kimliği aranamadı: {e}"
-                for u in reversed(ups):
-                    m = u.get("message") or u.get("channel_post") or u.get("my_chat_member") or {}
-                    c = (m.get("chat") or {}).get("id")
-                    if c:
-                        ch = str(c)
-                        break
+                ch = self._find_chat(ups)
                 if not ch:
-                    return False, (f"Sohbet bulunamadı. Önce Telegram'da @{self.bot or 'botunuza'} bir mesaj (örn. /start) "
-                                   f"yazın, sonra tekrar deneyin ya da Chat ID'yi elle girin.")
+                    return False, (f"Sohbet bulunamadı. Telegram'da @{self.bot or 'botunuza'} birebir sohbette "
+                                   f"/start {self.pair_code} yazın, sonra tekrar deneyin ya da Chat ID'yi elle girin.")
+                self.pair_code = self._new_code()      # kod bir kez kullanılır
             self.token, self.chat = tok, ch
             if min_level in LEVELS:
                 self.min = min_level

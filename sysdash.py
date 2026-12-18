@@ -3123,8 +3123,51 @@ def post_quit(b):
     return {"ok": True}
 
 
+def _listener_owner(port):
+    """127.0.0.1:port'u dinleyen süreç -> (pid, ad, kullanıcı) ya da None. Ad / kullanıcı okunamazsa boş döner."""
+    try:
+        for c in psutil.net_connections("tcp"):
+            if c.status == psutil.CONN_LISTEN and c.laddr and c.laddr.port == port:
+                try:
+                    pr = psutil.Process(c.pid)
+                    return c.pid, pr.name(), pr.username()
+                except (psutil.Error, OSError, ValueError):
+                    return c.pid, "", ""
+    except (psutil.Error, OSError):
+        pass
+    return None
+
+
+def _own_instance(owner):
+    """Dinleyen süreç bu kullanıcının çalıştırdığı bir Gözcü mü? /api/ping yanıtı ({"app": "gozcu"}) herkesçe taklit
+    edilebilir; 127.0.0.1 ise bilgisayardaki bütün hesapların ortak adresidir. Başka bir hesabın (ya da okunamayan)
+    bir süreci Gözcü sayılmaz."""
+    if not owner:
+        return False
+    _pid, name, user = owner
+    try:
+        me = psutil.Process().username()
+    except (psutil.Error, OSError):
+        return False
+    if not user or user.lower() != me.lower():
+        return False
+    names = {os.path.basename(sys.executable).lower()} | (set() if FROZEN else {"python.exe", "pythonw.exe"})
+    return name.lower() in names
+
+
+def _impostor_alert(port, owner):
+    pid, name, user = owner or (0, "", "")
+    print(f"127.0.0.1:{port} Gözcü gibi yanıt veriyor ama Gözcü değil (pid {pid} {name} {user})")
+    MON.add_alert(("impostor", port), "high",
+                  f"127.0.0.1:{port} portunda Gözcü gibi yanıt veren başka bir program var"
+                  + (f" ({name}, pid {pid}" + (f", {user}" if user else ", başka bir hesap") + ")" if pid else "")
+                  + ". Panel adresini taklit edip PIN'inizi isteyebilir; o porttaki sayfaya PIN girmeyin.",
+                  name=name or "bilinmeyen program", pid=pid or None)
+
+
 def find_running():
-    """Ayni makinede zaten calisan bir Gozcu varsa portunu dondurur (cift ETW oturumu cakismasin)."""
+    """Ayni makinede zaten calisan bir Gozcu varsa portunu dondurur (cift ETW oturumu cakismasin).
+    Yanıtın yanında portu dinleyen sürecin bu kullanıcının Gözcü'sü olduğu da denetlenir."""
     import urllib.request
     for p in range(PORT, PORT + 20):
         with socket.socket() as sk:          # once port acik mi (hizli), sonra Gozcu mu (yavas olabilir)
@@ -3133,10 +3176,14 @@ def find_running():
                 continue
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{p}/api/ping", timeout=6) as r:
-                if json.loads(r.read().decode()).get("app") == "gozcu":
-                    return p
+                if json.loads(r.read().decode()).get("app") != "gozcu":
+                    continue
         except Exception:
             continue
+        owner = _listener_owner(p)
+        if _own_instance(owner):
+            return p
+        _impostor_alert(p, owner)
     return None
 
 
@@ -6092,6 +6139,15 @@ def main():
                 continue
         if srv is None:
             if time.time() > deadline:
+                if wait and candidates != list(range(PORT, PORT + 20)):
+                    # Yeniden başlatmada eski port 20 saniyede boşalmadı: başka bir program tutuyor olabilir.
+                    # Sessizce kapanmak yerine başka bir portta başla ve uyar.
+                    held = candidates[0]
+                    owner = _listener_owner(held)
+                    if not _own_instance(owner):
+                        _impostor_alert(held, owner)
+                    candidates, wait, no_browser = list(range(PORT, PORT + 20)), False, False
+                    continue
                 print(f"Boş port bulunamadı ({candidates[0]}-{candidates[-1]}).")
                 return
             time.sleep(0.5)

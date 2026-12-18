@@ -560,3 +560,48 @@ def test_upnp_baseline_is_per_router(tmp_path, monkeypatch):
     state.update(router="192.168.1.1", maps=[m(80), m(8080), m(9000)])   # eski ağa dönüş: aradaki yeni kayıt
     sysdash._upnp_check()
     assert len(mon.alerts) == 2 and "9000" in mon.alerts[-1]["msg"]       # sessizce kabul edilmez
+
+
+# ---------------------------------------------------------------- "zaten çalışan Gözcü" taklit edilemez
+def test_own_instance_requires_same_user_and_program():
+    import psutil
+    me = psutil.Process().username()
+    assert sysdash._own_instance((1, "python.exe", me))                       # betik modunda çalışan Gözcü
+    assert not sysdash._own_instance((1, "python.exe", "BASKA-PC\\kullanici2"))   # başka bir hesap
+    assert not sysdash._own_instance((1, "", ""))                             # okunamayan süreç
+    assert not sysdash._own_instance((1, "kotu.exe", me))
+    assert not sysdash._own_instance(None)
+
+
+def test_find_running_ignores_impostor_listener(monkeypatch):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Fake(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b'{"app": "gozcu"}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+    try:
+        mon = sysdash.Monitor()
+        monkeypatch.setattr(sysdash, "MON", mon)
+        monkeypatch.setattr(sysdash, "persist_alert", lambda ev: None)
+        monkeypatch.setattr(sysdash, "NOTIFY", None)
+        monkeypatch.setattr(sysdash, "SUPPRESS", {})
+        monkeypatch.setattr(sysdash, "PORT", port)
+        monkeypatch.setattr(sysdash, "_listener_owner", lambda p: (4242, "python.exe", "BASKA-PC\\kullanici2"))
+        assert sysdash.find_running() is None                                 # başka hesabın dinleyicisi Gözcü sayılmaz
+        assert len(mon.alerts) == 1 and str(port) in mon.alerts[0]["msg"] and "PIN" in mon.alerts[0]["msg"]
+        me = __import__("psutil").Process().username()
+        monkeypatch.setattr(sysdash, "_listener_owner", lambda p: (4242, "python.exe", me))
+        assert sysdash.find_running() == port                                 # kendi Gözcü'müz
+    finally:
+        srv.shutdown()
+        srv.server_close()

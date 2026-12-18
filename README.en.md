@@ -46,7 +46,8 @@ Country/ASN lookups use an offline database, so lookups never leave your machine
 - **Failed logons** (admin): repeated failed logons, password spraying and Remote Desktop logons from the internet raise alerts. Alerts name the logon type and the calling process; the last 24 hours of failures are listed under Security Check.
 - **USB:** a never-seen keyboard raises an alert (BadUSB keystroke injectors); USB drive insert/remove is logged.
 - **Locked files:** find which process holds a file or folder (Restart Manager), close it with your confirmation and move the item to the Recycle Bin,
-  or schedule deletion at the next reboot. System folders are refused and ownership is never taken.
+  or schedule deletion at the next reboot. System folders are refused and ownership is never taken. Junctions inside a folder
+  (e.g. `node_modules` links) are removed as links only; their targets are never touched.
 - **Installed programs:** version, publisher, install date and size, a “last 7 days” filter, and uninstall via the program's own uninstaller.
 - **Local network:** a persistent device inventory (vendor from the offline IEEE list, names, your labels, “known device”), an alert for every never-seen
   device, gateway impersonation (ARP spoofing) detection, and the ports devices have opened to the internet on your router via UPnP. *Scan network* and
@@ -59,7 +60,8 @@ Country/ASN lookups use an offline database, so lookups never leave your machine
   CPU/memory, nearly-full disks and the top data users (sent later the same day if the PC was off at that hour).
 - **PIN lock:** optional; when set, the dashboard, all data and all actions require the PIN. It is enforced by the server, not the page: while locked not even
   the dashboard page is served, so browser dev tools cannot bypass it. Only a salted hash is stored, the session cookie is HttpOnly, the panel re-locks after
-  a configurable idle time, and wrong attempts are throttled with growing delays. Forgotten PIN: `Gozcu.exe --reset-pin` from an elevated prompt.
+  a configurable idle time, and wrong attempts are throttled with growing delays. An elevated `Gozcu.exe` rewrites and verifies the permissions of
+  `%ProgramData%\Gozcu` on every start and stays locked if they cannot be verified. Forgotten PIN: `Gozcu.exe --reset-pin` from an elevated prompt.
 - **Tray icon:** left-click opens the dashboard, the tooltip shows the number of active alerts, right-click offers *open* and *quit*
   (disable with `--no-tray` or the `GOZCU_NO_TRAY` environment variable).
 - **Persistence watch:** a new startup item, non-Microsoft scheduled task or service (or a changed command) raises an alert on its own, including changes made

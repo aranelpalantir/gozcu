@@ -102,7 +102,7 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
 - **Silinemeyen dosya ya da klasör** (Disk sekmesi): “dosya kullanımda” hatası veren öğeyi hangi programın tuttuğu Windows'un kendi arayüzüyle
   (Restart Manager) bulunur; programlar onayınızla kapatılır ve öğe Geri Dönüşüm Kutusu'na taşınır. Bir Windows servisi tutuyorsa
   “Yeniden başlatınca sil” (yönetici; kalıcıdır). Windows klasörleri, sürücü kökleri ve kullanıcı klasörünün kendisi reddedilir; dosya sahipliğini
-  zorla alma yoktur. Geri Dönüşüm Kutusu olmayan sürücülerde (USB bellek, ağ) Gözcü silmez.
+  zorla alma yoktur. Klasör içindeki bağlantı noktalarının (junction, ör. `node_modules` bağlantıları) yalnızca kendisi silinir, gösterdikleri yere dokunulmaz. Geri Dönüşüm Kutusu olmayan sürücülerde (USB bellek, ağ) Gözcü silmez.
 - **Yüklü programlar** (Başlangıç & Servisler sekmesi): sürüm, yayımcı, kurulma tarihi, boyut; “son 7 günde kurulanlar” süzgeci. Kaldır,
   programın kendi kaldırıcısını başlatır (çalıştırılacak komut önce gösterilir). Yeni kurulan ya da kaldırılan programlar olay olarak kaydedilir.
 - **Yerel ağ** (Ağ sekmesi):
@@ -127,7 +127,8 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
   Gözcü'nün kendisinde yapılır: kilitliyken panelin sayfası bile gönderilmez, bu yüzden tarayıcının geliştirici araçlarıyla (F12) atlatılamaz.
   PIN'in kendisi değil tuzlanmış özeti saklanır; oturum çerezi JavaScript'ten okunamaz; belirlediğiniz süre işlem yapılmazsa panel kendiliğinden kilitlenir;
   yanlış denemelerde bekleme süresi katlanarak artar ve yüksek öncelikli uyarı üretilir. PIN açıkken tepsi simgesinden doğrudan kapatılamaz.
-  Yönetici olarak çalışan `Gozcu.exe` özeti yalnızca yöneticilerin erişebildiği `%ProgramData%\Gozcu` klasöründe tutar. Unutursanız yönetici
+  Yönetici olarak çalışan `Gozcu.exe` özeti yalnızca yöneticilerin erişebildiği `%ProgramData%\Gozcu` klasöründe tutar; klasörün izinleri her
+  açılışta yeniden yazılıp doğrulanır, doğrulanamazsa panel kilitli kalır. Unutursanız yönetici
   komut satırında `Gozcu.exe --reset-pin`. Sınır: yönetici yetkisiyle çalışan bir program Gözcü'yü yine sonlandırabilir.
 - **Sistem tepsisi simgesi**: Gözcü çalışırken saatin yanında simgesi durur. Sol tık paneli açar, üzerine gelince aktif uyarı sayısı görünür,
   sağ tık menüsünde *Paneli aç* ve *Gözcü'yü kapat* vardır. `--no-tray` argümanı ya da `GOZCU_NO_TRAY` ortam değişkeniyle kapatılır.

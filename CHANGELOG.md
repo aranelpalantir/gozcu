@@ -2,6 +2,16 @@
 
 Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürüm sayfasındaki notlar bu dosyadaki ilgili bölümden alınır.
 
+## v0.7.4
+
+Güvenlik denetiminde bulunan iki sorunun düzeltmesi.
+
+### Düzeltildi
+
+- **“Yeniden başlatınca sil” bağlantı noktalarının içine giriyordu**: silinmek üzere seçilen klasörün içinde bir bağlantı noktası (junction; ör. `node_modules` bağlantıları) varsa, bağlantının gösterdiği klasörün içeriği de Windows açılırken siliniyordu. Artık bağlantının yalnızca kendisi silinir, gösterdiği yere dokunulmaz. Silinmek üzere seçilen yolun kendisi bir bağlantıysa da yalnızca bağlantı silinir.
+- **Geçici dosya temizliği bağlantı noktalarını izliyordu**: Disk sekmesindeki temizlik, örneğin `C:\Windows\Temp` altına aynı bilgisayardaki başka bir hesabın koyduğu bir bağlantı üzerinden, Gözcü yönetici olarak çalışırken başka bir klasördeki eski dosyaları silebiliyordu. Artık bağlantıların içine girilmiyor ve yalnızca gerçekten temizlenen klasörün içinde kalan dosyalar siliniyor. Temizlik ekranındaki boyutlar da bağlantıların hedefini artık saymıyor.
+- **PIN klasörünün izinleri**: yönetici olarak çalışan Gözcü PIN özetini `%ProgramData%\Gozcu` klasöründe tutar. Bu klasörü PIN konmadan önce başka bir standart hesap oluşturup kendine izin bırakmışsa bu izin kalıyordu; o hesap PIN dosyasını silerek PIN'i kapatabiliyordu. Artık klasörün izinleri her açılışta bütünüyle yeniden yazılıp (yalnızca Yöneticiler ve SYSTEM) geri okunarak doğrulanıyor. Doğrulanamazsa panel kilitli kalıyor ve nedeni gösteriliyor; PIN dosyasının silinmesi de yalnızca doğrulanmış klasörde PIN'i kaldırıyor. Klasörün yeri artık ortam değişkeninden değil Windows'tan alınıyor.
+
 ## v0.7.3
 
 Parola denemesi uyarılarının kaynağını bulmak artık daha kolay.

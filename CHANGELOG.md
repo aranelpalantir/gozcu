@@ -2,6 +2,17 @@
 
 Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürüm sayfasındaki notlar bu dosyadaki ilgili bölümden alınır.
 
+## v0.7.6
+
+### Düzeltildi
+
+- **Yalnızca WSL'ye açık portlar herkese açık görünüyordu**: güvenlik duvarı kuralının yalnızca belirli ağ kartlarında geçerli olduğu okunmuyordu. Örneğin WSL'nin yalnızca kendi sanal ağ kartında açtığı DNS (UDP 53) kuralı, portu “internet dahil herkese açık” gösteriyordu. Artık yalnızca dışarıya çıkmayan kartlarla (WSL, Hyper-V sanal kartları) sınırlı kurallar “yalnızca arayüz: …” olarak sınırlı sayılıyor; internete çıkan kartınızı kapsayan kurallar eskisi gibi sayılıyor.
+- **Mağaza uygulamaları şüpheli işlemler arasında çıkıyordu**: Microsoft Store uygulamalarında imza exe'nin içinde değil paketin kendisindedir; bu yüzden WhatsApp gibi uygulamalar “imzasız” görünüp risk skoru alıyordu. Artık gerçek paket klasöründeki programlar İmza sütununda “Mağaza paketi” olarak gösteriliyor ve imzasız sayılmıyor.
+
+### Güvenlik
+
+- **İmzasız program uyarısı atlatılabiliyordu**: yolunda “WindowsApps” geçen her program Mağaza uygulaması sayılıp imzasız program uyarılarından muaf tutuluyordu. Kullanıcının kendi klasöründeki `AppData\Local\Microsoft\WindowsApps` gibi herkesin yazabildiği bir yere konan imzasız bir program, internete bağlanırken uyarı üretmiyordu. Artık yalnızca yöneticiye ait gerçek paket klasörleri (`Program Files\WindowsApps`, `Windows\SystemApps`) sayılıyor ve bu klasörlerin yeri Windows'tan alınıyor.
+
 ## v0.7.5
 
 ### Düzeltildi

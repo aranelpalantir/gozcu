@@ -147,6 +147,61 @@ def test_pin_set_in_user_mode_survives_elevation_and_is_migrated(tmp_path):
     assert back.enabled and back.login("4821")[0]
 
 
+@pytest.mark.parametrize("sddl, ok", [
+    ("O:BAD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)", True),
+    ("O:SYD:PAI(A;ID;FA;;;BA)(A;ID;FA;;;SY)", True),                      # devralınmış izinler
+    ("O:BAD:PAI(D;OICI;FA;;;WD)(A;OICI;FA;;;BA)", True),                   # reddeden girdi zararsız
+    ("O:BAD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;WD)", False),  # önceden bırakılmış Everyone izni
+    ("O:BAD:PAI(A;OICI;FA;;;BA)(A;;0x1301bf;;;S-1-5-21-1-2-3-1001)", False),  # başka bir hesap
+    ("O:S-1-5-21-1-2-3-1001D:PAI(A;OICI;FA;;;BA)", False),                # sahibi başka bir hesap
+    ("O:BAD:NO_ACCESS_CONTROL", False), ("O:BAD:P", False), ("", False),
+    ("O:BAD:PAI(XA;;FA;;;BA;(x))", False),
+])
+def test_pin_folder_admin_only_check(sddl, ok):
+    assert auth.PinAuth.admin_only(sddl) is ok
+
+
+def test_set_dacl_removes_foreign_permissions(tmp_path):
+    import subprocess
+    d = tmp_path / "Gozcu"
+    d.mkdir()
+    subprocess.run([syspath.exe("icacls.exe"), str(d), "/grant", "*S-1-5-32-545:(OI)(CI)F"], capture_output=True)
+    assert "BU" in syspath.read_sddl(str(d))                                  # başkasının bıraktığı izin
+    syspath.set_dacl(str(d), "D:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;AU)")   # AU: test sonrası silinebilsin
+    after = syspath.read_sddl(str(d))
+    assert "BU" not in after and "(A;OICI;FA;;;AU)" in after
+    assert not auth.PinAuth.admin_only(after)                                 # sahibi test kullanıcısı
+
+
+def _protected_pin(tmp_path, monkeypatch, secured):
+    path = str(tmp_path / "ProgramData" / "Gozcu" / "pin.json")
+    monkeypatch.setattr(auth.PinAuth, "_secure_dir", lambda self, folder: True)
+    auth.PinAuth(path, protect=True).set_pin("4821")
+    monkeypatch.setattr(auth.PinAuth, "_secure_dir", lambda self, folder: secured)
+    return path, auth.PinAuth(path, protect=True)
+
+
+def test_pin_in_unverified_folder_keeps_panel_locked(tmp_path, monkeypatch):
+    path, a = _protected_pin(tmp_path, monkeypatch, secured=False)
+    assert a.enabled and not a.check(None) and a.login("4821")[0] is None    # konmuş olabilecek PIN'e güvenilmez
+    assert "kilitli" in a.load_error
+    os.remove(path)                                                          # başka bir hesap dosyayı silerse
+    assert a.enabled and not a.check(None)                                   # PIN bırakılmaz
+    assert a.set_pin("1234")[0] is False                                     # güvensiz klasöre yeni PIN yazılmaz
+
+
+def test_pin_removed_from_verified_folder_is_released(tmp_path, monkeypatch):
+    path, a = _protected_pin(tmp_path, monkeypatch, secured=True)
+    assert a.enabled and a.secured and a.login("4821")[0]
+    os.remove(path)                                                          # yönetici --reset-pin çalıştırdı
+    assert a.check(None) and not a.enabled
+
+
+def test_admin_pin_location_does_not_come_from_environment():
+    assert os.path.isdir(syspath.PROGRAMDATA)
+    assert os.path.normcase(sysdash._PIN_ADMIN).startswith(os.path.normcase(syspath.PROGRAMDATA))
+
+
 def test_unreadable_pin_in_other_location_keeps_panel_locked(tmp_path, monkeypatch):
     user, admin = str(tmp_path / "u" / "pin.json"), str(tmp_path / "a" / "pin.json")
     real = auth.PinAuth._read

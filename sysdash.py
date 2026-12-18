@@ -85,7 +85,7 @@ ADMIN = is_admin()
 # tutar (standart yetkili bir program dosyayı okuyup silemesin); diğer durumlarda veri klasöründe durur.
 from auth import PinAuth, LOCK_HTML   # noqa: E402
 # Yetki düzeyi değişince (yönetici olarak yeniden başlatma ya da tersi) PIN kaybolmasın diye öbür konuma da bakılır.
-_PIN_ADMIN = os.path.join(os.environ.get("ProgramData") or r"C:\ProgramData", "Gozcu", "pin.json")
+_PIN_ADMIN = os.path.join(syspath.PROGRAMDATA, "Gozcu", "pin.json")     # ortam değişkeninden değil Windows'tan
 _PIN_USER = os.path.join(APP_DIR, "pin.json")
 if FROZEN and ADMIN:
     AUTH = PinAuth(_PIN_ADMIN, protect=True, fallback=_PIN_USER)

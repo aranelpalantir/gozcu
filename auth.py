@@ -18,6 +18,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import subprocess
 import threading
@@ -26,6 +27,12 @@ import time
 import syspath
 
 ITERATIONS = 200_000
+ADMIN_SIDS = {"BA", "SY", "S-1-5-32-544", "S-1-5-18"}          # Yöneticiler, SYSTEM
+FOLDER_DACL = "D:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"           # yalnızca Yöneticiler ve SYSTEM, alt öğelere de geçer
+FILE_DACL = "D:PAI(A;;FA;;;BA)(A;;FA;;;SY)"
+INSECURE_DIR = ("PIN klasörü yalnızca yöneticilere açık hâle getirilemedi; başka bir hesap PIN dosyasını değiştirebilir "
+                "ya da silebilir. Güvenlik için panel kilitli tutuluyor. Klasörü yönetici olarak silip "
+                "Gozcu.exe --reset-pin çalıştırın, sonra PIN'i yeniden koyun.")
 MIN_LEN, MAX_LEN = 4, 64
 FREE_TRIES = 5                    # bu kadar yanlış denemeden sonra bekleme başlar
 LOCK_BASE, LOCK_MAX = 30, 900     # sn: 30, 60, 120 ... en çok 15 dk
@@ -70,6 +77,7 @@ class PinAuth:
         self.locked_until = 0.0
         self.load_error = ""
         self._gone_t = 0.0
+        self.secured = False          # korumalı klasörün yalnızca yöneticilere açık olduğu doğrulandı mı
         self._load()
 
     # ---- saklama
@@ -110,7 +118,12 @@ class PinAuth:
             except OSError:
                 pass
         if self.protect and os.path.isdir(os.path.dirname(self.path)):
-            self._secure_dir(os.path.dirname(self.path))
+            self.secured = self._secure_dir(os.path.dirname(self.path))
+            if not self.secured:
+                # Klasör önceden başka bir hesap tarafından oluşturulup izin bırakılmış olabilir: oradaki PIN dosyasına
+                # güvenme (değiştirilmiş ya da konmuş olabilir), paneli kilitli tut.
+                self.cfg = dict(self.LOCKED) if self.cfg is not None else None
+                self.load_error = INSECURE_DIR
 
     @staticmethod
     def _idle(v):
@@ -119,17 +132,47 @@ class PinAuth:
         except (TypeError, ValueError, OverflowError):
             return IDLE_DEFAULT
 
+    @staticmethod
+    def admin_only(sddl):
+        """SDDL metnindeki sahip ve izinler yalnızca Yöneticiler / SYSTEM'e mi ait? İzin veren her girdi bunlardan
+        birine ait olmalı; reddeden girdiler zararsızdır. DACL'siz (herkese açık) tanımlayıcı reddedilir."""
+        m = re.fullmatch(r"O:([A-Z]{2}|S-[0-9-]+)(?:G:(?:[A-Z]{2}|S-[0-9-]+))?D:([A-Z]*)((?:\([^()]*\))*)", sddl or "")
+        if not m or m.group(1) not in ADMIN_SIDS or "NO_ACCESS_CONTROL" in sddl:
+            return False
+        aces = re.findall(r"\(([^()]*)\)", m.group(3))
+        if not aces:
+            return False
+        for ace in aces:
+            f = ace.split(";")
+            if len(f) < 6:
+                return False
+            if f[0] == "D":
+                continue
+            if f[0] != "A" or f[5] not in ADMIN_SIDS:
+                return False
+        return True
+
     def _secure_dir(self, folder):
-        """Klasörün sahibi Yöneticiler olsun ve yalnızca Yöneticiler ile SYSTEM erişsin. Her seferinde uygulanır:
-        klasörü önceden standart yetkili bir program oluşturmuşsa sahibi o olur ve izinleri geri değiştirebilirdi."""
+        """Klasörün sahibi Yöneticiler olsun ve yalnızca Yöneticiler ile SYSTEM erişsin; sonuç geri okunarak doğrulanır.
+        Her seferinde uygulanır: klasörü önceden standart yetkili bir program (başka bir hesap dahil) oluşturup kendine
+        izin bırakmış olabilir. icacls /grant:r yalnızca adı verilen hesapların iznini değiştirir, başkasının izni kalır;
+        bu yüzden izin listesi bütünüyle yeniden yazılır. -> doğrulandı mı"""
         icacls = os.path.join(syspath.SYS32, "icacls.exe")
-        for args in (["/setowner", "*S-1-5-32-544", "/T", "/C"],
-                     ["/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "/grant:r", "*S-1-5-18:(OI)(CI)F"]):
-            try:
-                subprocess.run([icacls, folder] + args, capture_output=True, timeout=30, cwd=syspath.SYS32,
-                               creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)
-            except (OSError, subprocess.SubprocessError):
-                pass
+        try:     # sahipliği almak için icacls gereken ayrıcalığı kendisi açar
+            subprocess.run([icacls, folder, "/setowner", "*S-1-5-32-544", "/T", "/C"], capture_output=True, timeout=30,
+                           cwd=syspath.SYS32, creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        try:
+            syspath.set_dacl(folder, FOLDER_DACL)
+            checked = [folder]
+            for name in os.listdir(folder):
+                p = os.path.join(folder, name)
+                syspath.set_dacl(p, FILE_DACL if not os.path.isdir(p) else FOLDER_DACL)
+                checked.append(p)
+            return all(self.admin_only(syspath.read_sddl(p)) for p in checked)
+        except OSError:
+            return False
 
     def _save(self):
         folder = os.path.dirname(self.path)
@@ -146,7 +189,9 @@ class PinAuth:
             return
         os.makedirs(folder, exist_ok=True)
         if self.protect:
-            self._secure_dir(folder)
+            self.secured = self._secure_dir(folder)
+            if not self.secured:
+                raise OSError(INSECURE_DIR)
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(self.cfg, f)
@@ -155,9 +200,13 @@ class PinAuth:
 
     def _check_removed(self):
         """PIN dosyası silindiyse (yönetici `--reset-pin` çalıştırdı) çalışan Gözcü de PIN'i bırakır; yeniden başlatma
-        gerekmez. Korumalı konumda dosyayı yalnızca yöneticiler silebilir. En çok 5 saniyede bir bakılır."""
+        gerekmez. Korumalı konumda dosyayı yalnızca yöneticiler silebilir; bu, klasörün yalnızca yöneticilere açık olduğu
+        doğrulanmışsa geçerlidir. Doğrulanamamışsa silinme başka bir hesaptan gelmiş olabilir: PIN bırakılmaz.
+        En çok 5 saniyede bir bakılır."""
         now = time.time()
         if self.cfg is None or not self.source or now - self._gone_t < 5:
+            return
+        if self.protect and self.source == self.path and not self.secured:
             return
         self._gone_t = now
         try:

@@ -4559,8 +4559,8 @@ def _dir_size(path, deadline):
             with os.scandir(d) as it:
                 for e in it:
                     try:
-                        if e.is_symlink():
-                            continue
+                        if e.is_symlink() or (hasattr(e, "is_junction") and e.is_junction()):
+                            continue                                    # bağlantının hedefi bu klasörün boyutu değil
                         if e.is_dir(follow_symlinks=False):
                             stack.append(e.path)
                         else:
@@ -4594,19 +4594,29 @@ def api_cleanup(q):
 
 
 def clean_dir(path, max_seconds=60):
-    """1 günden eski dosyaları siler (kullanımda olanlar atlanır). (serbest kalan bayt, silinen dosya, atlanan) döner."""
+    """1 günden eski dosyaları siler (kullanımda olanlar atlanır). (serbest kalan bayt, silinen dosya, atlanan) döner.
+    Klasör bağlantılarının (junction) içine girilmez ve yalnızca gerçek yolu hedef klasörün içinde kalan dosyalar
+    silinir: C:\\Windows\\Temp altına başka bir hesabın koyduğu bir bağlantı, yönetici yetkisiyle başka yerden
+    dosya sildiremez."""
     cutoff = time.time() - 86400
     deadline = time.time() + max_seconds
     freed = removed = skipped = 0
     dirs = []
-    for root, ds, fs in os.walk(path, topdown=True, followlinks=False):
+    try:
+        base = os.path.normcase(os.path.realpath(path)).rstrip("\\") + "\\"
+    except OSError:
+        return freed, removed, skipped
+    for root, ds, fs, _links in lockfile.walk_tree(path):
         if time.time() > deadline:
             break
         dirs.append(root)
         for f in fs:
             fp = os.path.join(root, f)
             try:
-                if os.path.islink(fp):
+                if lockfile.is_reparse(fp):
+                    continue
+                if not os.path.normcase(os.path.realpath(fp)).startswith(base):
+                    skipped += 1                                        # yol bu arada başka yere yönlendirilmiş
                     continue
                 st = os.stat(fp)
                 if st.st_mtime >= cutoff:

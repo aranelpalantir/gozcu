@@ -18,6 +18,7 @@ APP_TYPES = {0: "bilinmiyor", 1: "pencereli uygulama", 2: "uygulama", 3: "Window
 MAX_FILES = 3000                 # bir klasörde kilit aranan en çok dosya
 MAX_REBOOT_ITEMS = 5000
 ERROR_MORE_DATA = 234
+FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 
 
 class _FILETIME(ctypes.Structure):
@@ -171,15 +172,39 @@ def to_recycle_bin(path, shop=None):
     return True, ""
 
 
+def is_reparse(path):
+    """Yol bir yeniden ayrıştırma noktası mı (bağlantı noktası / junction, sembolik bağlantı, OneDrive yer tutucusu…)?
+    Okunamıyorsa True döner: içine girilmez."""
+    try:
+        return bool(getattr(os.lstat(path), "st_file_attributes", 0) & FILE_ATTRIBUTE_REPARSE_POINT)
+    except OSError:
+        return True
+
+
+def walk_tree(path):
+    """os.walk(topdown=True) gibi, ama yeniden ayrıştırma noktası olan klasörlere inmez. Python'un os.walk'u
+    followlinks=False iken bile Windows bağlantı noktalarının (junction) içine girer; silme işlemlerinde bu,
+    bağlantının gösterdiği başka bir klasörün içeriğinin silinmesi demektir. -> (kök, alt klasörler, dosyalar, bağlantılar)
+    `bağlantılar`: içine girilmeyen klasör bağlantıları (bağlantının kendisi silinebilir, hedefine dokunulmaz)."""
+    for root, dirs, files in os.walk(path, topdown=True):
+        links = [d for d in dirs if is_reparse(os.path.join(root, d))]
+        dirs[:] = [d for d in dirs if d not in links]
+        yield root, dirs, files, links
+
+
 def delete_on_reboot(path, move=None):
-    """Windows açılırken kalıcı olarak silinmek üzere işaretler (yönetici gerekir). -> (ok, işaretlenen sayısı, hata)"""
+    """Windows açılırken kalıcı olarak silinmek üzere işaretler (yönetici gerekir). -> (ok, işaretlenen sayısı, hata)
+    Klasör içindeki bağlantı noktalarının yalnızca kendisi işaretlenir; gösterdikleri klasörün içeriğine dokunulmaz."""
     move = move or ctypes.windll.kernel32.MoveFileExW
     items = []
-    if os.path.isdir(path):
-        for root, dirs, files in os.walk(path, topdown=False):          # önce dosyalar, sonra boşalan klasörler
-            items += [os.path.join(root, f) for f in files] + [os.path.join(root, d) for d in dirs]
-            if len(items) > MAX_REBOOT_ITEMS:
+    if os.path.isdir(path) and not is_reparse(path):
+        levels = []
+        for root, dirs, files, links in walk_tree(path):
+            levels.append([os.path.join(root, n) for n in files + links + dirs])
+            if sum(map(len, levels)) > MAX_REBOOT_ITEMS:
                 return False, 0, f"Klasörde çok fazla öğe var (>{MAX_REBOOT_ITEMS})"
+        for level in reversed(levels):                                   # önce derindekiler, sonra boşalan klasörler
+            items += level
     items.append(path)
     done = 0
     for it in items:

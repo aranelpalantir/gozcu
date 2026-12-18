@@ -67,6 +67,69 @@ def test_refusal_resolves_junction_to_protected_folder(tmp_path):
     assert lockfile.refusal(str(tmp_path / "serbest.txt"), protected=[str(target)]) == ""
 
 
+# ---------------------------------------------------------------- silme işlemleri bağlantı noktalarının içine girmez
+def _junction(link, target):
+    import _winapi
+    try:
+        _winapi.CreateJunction(str(target), str(link))
+    except OSError:
+        pytest.skip("bağlantı noktası oluşturulamadı")
+
+
+def _old(p):
+    p.write_text("eski")
+    t = time.time() - 3 * 86400
+    os.utime(p, (t, t))
+
+
+def test_clean_dir_does_not_follow_junction(tmp_path):
+    victim = tmp_path / "baska-yer"
+    victim.mkdir()
+    _old(victim / "onemli.txt")
+    temp = tmp_path / "Temp"
+    temp.mkdir()
+    _old(temp / "cop.tmp")
+    _junction(temp / "tuzak", victim)
+    freed, removed, skipped = sysdash.clean_dir(str(temp))
+    assert removed == 1 and not (temp / "cop.tmp").exists()               # kendi eski dosyası silinir
+    assert (victim / "onemli.txt").exists()                                # bağlantının hedefine dokunulmaz
+    assert lockfile.is_reparse(str(temp / "tuzak"))
+
+
+def test_dir_size_does_not_count_junction_target(tmp_path):
+    victim = tmp_path / "baska-yer"
+    victim.mkdir()
+    (victim / "buyuk.bin").write_bytes(b"x" * 5000)
+    d = tmp_path / "hedef"
+    d.mkdir()
+    (d / "a.txt").write_bytes(b"x" * 10)
+    _junction(d / "tuzak", victim)
+    total, stale, files, approx = sysdash._dir_size(str(d), time.time() + 5)
+    assert (total, files) == (10, 1)
+
+
+def test_delete_on_reboot_marks_junction_but_not_its_target(tmp_path):
+    victim = tmp_path / "node-paketleri"
+    (victim / "alt").mkdir(parents=True)
+    (victim / "alt" / "paket.js").write_text("x")
+    d = tmp_path / "proje"
+    (d / "kod").mkdir(parents=True)
+    (d / "kod" / "a.py").write_text("x")
+    _junction(d / "node_modules", victim)
+    order = []
+    ok, n, err = lockfile.delete_on_reboot(str(d), move=lambda path, new, flag: order.append(path) or True)
+    marked = [os.path.normcase(p) for p in order]
+    assert ok and os.path.normcase(str(d / "node_modules")) in marked      # bağlantının kendisi silinir
+    assert not any(p.startswith(os.path.normcase(str(victim))) for p in marked)
+    assert not any("paket.js" in p for p in marked)                        # hedefteki dosyalar işaretlenmez
+    assert marked.index(os.path.normcase(str(d / "kod" / "a.py"))) < marked.index(os.path.normcase(str(d / "kod")))
+    assert marked[-1] == os.path.normcase(str(d))
+    # kökün kendisi bir bağlantıysa yalnızca bağlantı işaretlenir
+    order.clear()
+    lockfile.delete_on_reboot(str(d / "node_modules"), move=lambda path, new, flag: order.append(path) or True)
+    assert order == [str(d / "node_modules")]
+
+
 # ---------------------------------------------------------------- PIN: iki konum, silinince bırakma
 @pytest.fixture(autouse=True)
 def fast_hash(monkeypatch):

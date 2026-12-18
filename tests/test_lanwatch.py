@@ -171,6 +171,29 @@ def test_upnp_mappings_reads_all_entries_and_stays_on_the_router():
     assert "bulunamadı" in L.upnp_mappings(discover=lambda: [], opener=never)["error"]
 
 
+def test_upnp_router_must_be_the_default_gateway():
+    seen = []
+
+    def opener(req, timeout=0):
+        seen.append(req.full_url)
+        if req.full_url.endswith("rootDesc.xml"):
+            return _Resp(DESC.replace(b"192.168.1.1:5000", req.full_url.split("/")[2].encode()))
+        i = int(req.data.decode().split("<NewPortMappingIndex>")[1].split("<")[0])
+        return _Resp(mapping_xml(i) if i < 1 else FAULT)
+    fake = ("192.168.1.50", "http://192.168.1.50:5000/rootDesc.xml")         # ilk yanıt veren sahte cihaz
+    real = ("192.168.1.1", "http://192.168.1.1:5000/rootDesc.xml")
+    r = L.upnp_mappings(discover=lambda: [fake, real], opener=opener, gateways=["192.168.1.1"])
+    assert r["router"] == "192.168.1.1" and len(r["mappings"]) == 1
+    assert not any("192.168.1.50" in u for u in seen)                        # sahte cihaza hiç gidilmez
+    r = L.upnp_mappings(discover=lambda: [fake], opener=opener, gateways=["192.168.1.1"])
+    assert r["router"] == "" and r["mappings"] == [] and "192.168.1.50" in r["error"]
+
+
+def test_lan_opener_speaks_only_http():
+    handlers = {type(h).__name__ for h in L._LAN_OPENER.handlers}
+    assert "HTTPHandler" in handlers and not handlers & {"FileHandler", "FTPHandler", "DataHandler", "HTTPSHandler"}
+
+
 def test_ssdp_discover_ignores_non_lan_and_parses_location():
     class Sock:
         def __init__(self):

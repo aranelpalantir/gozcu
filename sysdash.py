@@ -5613,7 +5613,8 @@ def _lan_watch():
 
 
 def _upnp_check():
-    r = lanwatch.upnp_mappings()
+    gws, _ = CACHE["gateways"].get()
+    r = lanwatch.upnp_mappings(gateways=[g.get("ip") for g in gws or [] if isinstance(g, dict)])
     with _lan_lock:
         LAN.update(router=r["router"], upnp=r["mappings"], upnp_err=r["error"], upnp_t=time.time())
     if r["router"] and not r["error"]:
@@ -5621,7 +5622,13 @@ def _upnp_check():
         # Referans yönlendiriciye özeldir: başka bir ağa geçince oradaki mevcut kayıtlar "yeni açıldı" sayılmaz.
         gwmac = next((lanwatch.norm_mac(n.get("mac")) for n in CACHE["neighbors"].v or [] if n.get("ip") == r["router"]), "")
         router = f'{r["router"]}|{gwmac}'
-        prev = LANINV.upnp["keys"] if LANINV.upnp and LANINV.upnp.get("router") in (router, "") else None
+        # Her yönlendiricinin referansı ayrı tutulur: başka bir ağa gidip dönünce aradaki yeni kayıtlar sessizce kabul edilmez.
+        known = dict((LANINV.upnp or {}).get("known") or {})
+        if LANINV.upnp and LANINV.upnp.get("router") and LANINV.upnp["router"] not in known:
+            known[LANINV.upnp["router"]] = LANINV.upnp.get("keys") or []
+        prev = known.get(router)
+        if prev is None and LANINV.upnp and LANINV.upnp.get("router") == "":
+            prev = LANINV.upnp.get("keys")
         if prev is not None:
             fresh = [m for m in r["mappings"] if lanwatch.mapping_key(m) not in prev]
             for m in fresh[:5]:
@@ -5632,7 +5639,12 @@ def _upnp_check():
                               + (f" ({who})" if who else "") + (f' “{m["desc"]}”' if m["desc"] else "")
                               + ". Bu cihaz artık internetten doğrudan erişilebilir; siz açmadıysanız yönlendiricide UPnP'yi kapatmayı düşünün.",
                               name="UPnP")
-        LANINV.upnp = {"router": router, "keys": keys}
+        known[router] = keys
+        if len(known) > 10:                                  # en çok 10 yönlendirici hatırlanır
+            for k in list(known)[:len(known) - 10]:
+                known.pop(k)
+        known[router] = known.pop(router)                    # en son görülen sona
+        LANINV.upnp = {"router": router, "keys": keys, "known": known}
         LANINV.save()
     return r
 

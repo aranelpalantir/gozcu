@@ -591,8 +591,18 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-# Yönlendirme izlemeyen, sistem proxy'sini kullanmayan açıcı (yalnızca yerel ağdaki yönlendiriciyle konuşulur)
-_LAN_OPENER = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}))
+def _lan_opener():
+    """Yalnızca http konuşan, yönlendirme izlemeyen, sistem proxy'sini kullanmayan açıcı (yalnızca yerel ağdaki
+    yönlendiriciyle konuşulur). build_opener file:// ve ftp:// işleyicilerini de eklerdi; ağdaki bir cihazın verdiği
+    adres bunlara gidemesin."""
+    od = urllib.request.OpenerDirector()
+    for h in (urllib.request.ProxyHandler({}), urllib.request.HTTPHandler(), _NoRedirect(),
+              urllib.request.HTTPDefaultErrorHandler(), urllib.request.HTTPErrorProcessor()):
+        od.add_handler(h)
+    return od
+
+
+_LAN_OPENER = _lan_opener()
 
 
 def _http(url, data=None, headers=None, opener=None, timeout=5, limit=256 * 1024):
@@ -604,11 +614,21 @@ def _http(url, data=None, headers=None, opener=None, timeout=5, limit=256 * 1024
         return e.read(limit) if e.code == 500 else None       # SOAP hataları 500 ile gelir
 
 
-def upnp_mappings(discover=ssdp_discover, opener=None):
-    """-> {"router": ip, "mappings": [...], "error": ""}. Yalnızca yerel ağdaki yönlendiriciyle konuşur."""
+def upnp_mappings(discover=ssdp_discover, opener=None, gateways=None):
+    """-> {"router": ip, "mappings": [...], "error": ""}. Yalnızca yerel ağdaki yönlendiriciyle konuşur.
+    `gateways`: varsayılan ağ geçitlerinin IP'leri. Verilirse yalnızca bunlardan gelen yanıt yönlendirici sayılır:
+    SSDP aramasına ağdaki herhangi bir cihaz yanıt verebilir; ilk yanıt veren sahte bir cihaz yönlendirici sayılsaydı
+    gerçek yönlendiricide yeni açılan bir port görünmez, uyarı çıkmazdı."""
     found = discover()
     if not found:
         return {"router": "", "mappings": [], "error": "UPnP'li yönlendirici bulunamadı (UPnP kapalı olabilir; bu iyi bir şeydir)"}
+    if gateways is not None:
+        gws = {str(g) for g in gateways if g}
+        others = [ip for ip, _ in found if ip not in gws]
+        found = [(ip, loc) for ip, loc in found if ip in gws]
+        if not found:
+            return {"router": "", "mappings": [], "error": "Varsayılan ağ geçidinden UPnP yanıtı gelmedi"
+                    + (f" (yanıt veren başka cihaz: {', '.join(others[:3])})" if others else "")}
     errors = []
     for ip, loc in found:
         u = urllib.parse.urlparse(loc)
@@ -620,7 +640,8 @@ def upnp_mappings(discover=ssdp_discover, opener=None):
         except (ET.ParseError, OSError, ValueError) as e:
             errors.append(f"{ip}: {e}")
             continue
-        if not ctl or urllib.parse.urlparse(ctl).hostname != ip:
+        cu = urllib.parse.urlparse(ctl or "")
+        if not ctl or cu.scheme != "http" or cu.hostname != ip:
             continue
         maps = []
         for i in range(UPNP_MAX_ENTRIES):

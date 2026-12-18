@@ -546,7 +546,8 @@ def test_upnp_baseline_is_per_router(tmp_path, monkeypatch):
     monkeypatch.setattr(sysdash, "MON", mon)
     m = lambda ext: {"proto": "TCP", "ext": ext, "client": "192.168.1.20", "port": ext, "desc": "", "enabled": True, "remote": "", "lease": 0}  # noqa: E731
     state = {"router": "192.168.1.1", "maps": [m(80)]}
-    monkeypatch.setattr(sysdash.lanwatch, "upnp_mappings", lambda: {"router": state["router"], "mappings": state["maps"], "error": ""})
+    monkeypatch.setattr(sysdash.lanwatch, "upnp_mappings", lambda **k: {"router": state["router"], "mappings": state["maps"], "error": ""})
+    monkeypatch.setattr(sysdash.CACHE["gateways"], "get", lambda force=False: ([{"ip": state["router"]}], ""))
     sysdash._upnp_check()
     assert not mon.alerts                                    # ilk görülen yönlendirici: referans
     state["maps"] = [m(80), m(8080)]
@@ -556,3 +557,6 @@ def test_upnp_baseline_is_per_router(tmp_path, monkeypatch):
     sysdash._upnp_check()
     assert len(mon.alerts) == 1                              # oradaki mevcut kayıtlar "yeni" değil
     assert lanwatch.Inventory(inv.path).upnp["router"].startswith("10.0.0.1|")
+    state.update(router="192.168.1.1", maps=[m(80), m(8080), m(9000)])   # eski ağa dönüş: aradaki yeni kayıt
+    sysdash._upnp_check()
+    assert len(mon.alerts) == 2 and "9000" in mon.alerts[-1]["msg"]       # sessizce kabul edilmez

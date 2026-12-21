@@ -531,9 +531,7 @@ def _sig_worker():
                     cn = signer
                     if "CN=" in signer:
                         cn = signer.split("CN=", 1)[1].split(",")[0].strip('"')
-                    if status == "NotSigned" and is_packaged(p):
-                        status, cn = "Package", "Mağaza paketi"
-                    SIG[p.lower()] = {"s": status, "n": cn}
+                    SIG[p.lower()] = _sig_entry(p, status, cn)
                     _sig_fail.pop(p.lower(), None)
                     got.add(p)
                 for p in batch:
@@ -554,6 +552,14 @@ def _sig_worker():
 
 
 is_packaged = syspath.is_packaged      # yalnızca gerçek (yöneticiye ait) paket klasörleri
+
+
+def _sig_entry(path, status, cn):
+    """SIG önbelleğine yazılacak kayıt. Mağaza/MSIX paketinin exe'si "NotSigned" görünür ama paket imzalıdır: "Package".
+    İmzayı önbelleğe yazan her yer bunu kullanır; yoksa paket "imzasız" diye uyarı üretir ve risk puanı alır."""
+    if status == "NotSigned" and is_packaged(path):
+        return {"s": "Package", "n": "Mağaza paketi"}
+    return {"s": status, "n": cn}
 
 
 def sig_of(path):
@@ -2397,7 +2403,7 @@ def api_process(q):
                         timeout=30, env_extra={"SYSDASH_ARG": d["exe"]})
             if r:
                 n = r[0].get("n") or ""
-                s = {"s": r[0].get("s"), "n": n.split("CN=", 1)[1].split(",")[0].strip('"') if "CN=" in n else n}
+                s = _sig_entry(d["exe"], r[0].get("s"), n.split("CN=", 1)[1].split(",")[0].strip('"') if "CN=" in n else n)
                 SIG[d["exe"].lower()] = s
         except Exception:
             pass
@@ -5384,7 +5390,7 @@ def _ransom_check():
     # "En çok disk kullanan" tahmini ya da imzalı bir program (Word, fotoğraf düzenleyici) asla otomatik askıya alınmaz.
     sig = sig_of(sus["exe"]) if sus and sus.get("exe") else None
     will = bool(v["level"] == "high" and sus and sus.get("strong") and SETTINGS.get("ransom_suspend")
-                and sig and sig.get("s") != "Valid"
+                and sig and sig.get("s") not in ("Valid", "Package")
                 and sus["name"].lower() not in NO_AUTO_SUSPEND and sus["name"].lower() not in PROTECTED)
     who = (f" Olası sorumlu: {sus['name']} (PID {sus['pid']}; {sus['how']})." if sus else " Sorumlu işlem belirlenemedi.")
     act = (" İşlem otomatik olarak askıya alındı; işlem ayrıntısından sonlandırabilir ya da devam ettirebilirsiniz." if will else

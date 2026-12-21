@@ -405,6 +405,7 @@ def test_auto_suspend_needs_strong_evidence(monkeypatch):
     evil = {"pid": 13, "name": "x7.exe", "exe": "C:/x7.exe", "how": "tutuyor", "strong": True, "created": 1000.0}
     assert run(guess, {"s": "NotSigned"})["suspended"] is False          # yalnızca tahmin: dokunma
     assert run(word, {"s": "Valid"})["suspended"] is False               # imzalı program: dokunma
+    assert run({**evil, "name": "notepad.exe"}, {"s": "Package"})["suspended"] is False   # Mağaza paketi: dokunma
     assert run(evil, None)["suspended"] is False                         # imza henüz bilinmiyor: dokunma
     assert run({**evil, "name": "explorer.exe"}, {"s": "NotSigned"})["suspended"] is False
     assert suspended == []
@@ -724,3 +725,7 @@ def test_only_real_package_folders_count_as_store_apps():
         assert sysdash.risk_of(p, {"pub": 1})[0] == 0
     finally:
         sysdash.SIG.pop(p["exe"].lower(), None)
+    # imzayı önbelleğe yazan her yol (imza işçisi, işlem ayrıntısı) paketi aynı biçimde kaydeder
+    assert sysdash._sig_entry(p["exe"], "NotSigned", "") == {"s": "Package", "n": "Mağaza paketi"}
+    assert sysdash._sig_entry(p["exe"], "HashMismatch", "x")["s"] == "HashMismatch"
+    assert sysdash._sig_entry(r"C:\Users\kullanici\AppData\Local\Microsoft\WindowsApps\kotu.exe", "NotSigned", "")["s"] == "NotSigned"

@@ -2,6 +2,13 @@
 
 Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürüm sayfasındaki notlar bu dosyadaki ilgili bölümden alınır.
 
+## v0.7.7
+
+### Düzeltildi
+
+- **Mağaza uygulaması yine “imzasız” görünebiliyordu**: Gözcü açıldıktan hemen sonra, imza denetimi henüz sıra gelmeden bir Microsoft Store uygulamasının işlem ayrıntısını açarsanız uygulama “İmzasız” olarak kaydediliyor, “imzasız program internete bağlanıyor” uyarısı ve risk skoru üretiyordu. Artık imzanın okunduğu her yerde gerçek paket klasöründeki programlar “Mağaza paketi” olarak kaydediliyor.
+- **Fidye yazılımı şüphesinde Mağaza uygulamaları kendiliğinden askıya alınabiliyordu**: otomatik askıya alma imzalı programlara dokunmaz, ama Mağaza paketleri imzalı sayılmıyordu. Windows 11'de Not Defteri ve Paint de birer Mağaza paketidir; toplu bir dosya değişikliği sırasında bu dosyaları açık tutuyorlarsa askıya alınabilirlerdi. Artık gerçek paket klasöründeki programlar da imzalı programlar gibi atlanıyor; uyarı yine çıkar, işlemi kendiniz askıya alabilirsiniz.
+
 ## v0.7.6
 
 ### Düzeltildi

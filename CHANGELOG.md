@@ -2,6 +2,21 @@
 
 Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürüm sayfasındaki notlar bu dosyadaki ilgili bölümden alınır.
 
+## v0.8.0
+
+### Yeni
+
+- **Gizli kalıcılık** (Başlangıç & Servisler → Gizli kalıcılık): zararlı yazılımların başlangıç listelerinde görünmeden kendini çalıştırmak için kullandığı yerler artık listeleniyor ve izleniyor:
+  - bir program açılınca ya da kapanınca onun yerine başka bir programı çalıştıran kayıtlar (`Image File Execution Options`, `SilentProcessExit`),
+  - başka programların içine yüklenen DLL'ler (`AppInit_DLLs`, `AppCertDlls`),
+  - bir olay olduğunda komut ya da betik çalıştıran WMI abonelikleri.
+
+  Yeni ya da değişen kayıt uyarı üretir; Gözcü kapalıyken eklenenler de sonraki açılışta bildirilir. Kilit ekranından açılabilen araçlara (`sethc.exe`, `utilman.exe`…) konan yönlendirmeler yüksek önceliklidir.
+- **Microsoft Defender'ın kurcalanması**: Defender'a yeni bir dışlama (klasör, dosya türü ya da işlem) eklenirse ya da gerçek zamanlı koruma kapatılırsa uyarı. Bütün bir sürücünün, geçici klasörlerin ya da `.exe` gibi çalıştırılabilir bir türün dışlanması yüksek önceliklidir. Dışlamaları okumak yönetici ister.
+- **Defender dışlaması ekle / kaldır** (Gizli kalıcılık sekmesi, yönetici gerekir): *Gözat* ile seçilen bir dosya ya da klasör onaydan sonra süresiz ya da 1 / 4 / 24 saatliğine dışlanabilir; süresi dolan dışlamayı Gözcü kendisi kaldırır. Listedeki şüpheli bir klasör ya da dosya dışlaması *Kaldır* ile silinir. Bütün sürücü, Windows, Temp, İndirilenler gibi yerler ile uzantı ve işlem dışlaması kabul edilmez. Sonuç Defender'ın listesinden doğrulanır ve olay günlüğüne yazılır.
+
+İlk çalıştırma sessiz referanstır: güncellemeden önce var olan kayıtlar uyarı üretmez, bu yüzden listeye bir kez kendiniz bakın. Gözcü, klasör ve dosya dışlamaları dışında bu kayıtları yalnızca gösterir.
+
 ## v0.7.7
 
 ### Düzeltildi

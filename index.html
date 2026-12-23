@@ -178,6 +178,10 @@ details.fwf[open] summary::before{content:"▾ "}
 .mdl-lb .mdl-in{margin-top:4px;color:var(--text)}
 .mdl-cb-row{display:flex;gap:8px;align-items:flex-start;margin-top:14px;font-size:12.5px;color:var(--text);cursor:pointer}
 .mdl-cb-row .mdl-in{width:auto;margin:2px 0 0;flex:none}
+.brw-h{display:flex;gap:8px;align-items:center;margin-top:8px}.brw-h .mono{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--muted)}
+.brw{max-height:230px;overflow:auto;border:1px solid var(--border);border-radius:8px;margin-top:6px;padding:4px}
+.brw button{display:block;width:100%;text-align:left;background:none;border:0;padding:5px 8px;font-size:13px;border-radius:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.brw button:hover,.brw button:focus-visible,.brw button.on{background:#152234}
 .mdl-a{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
 .mdl-a button{padding:6px 16px}
 .mdl-a .danger{background:#4a1716;border-color:#7a2624;color:#ffb4ae}
@@ -505,7 +509,7 @@ kbd{font:11px var(--mono);background:var(--panel2);border:1px solid var(--border
 
     <!-- BAŞLANGIÇ -->
     <section class="page" id="p-startup">
-      <div class="subtabs" id="sttabs"><a data-t="st" class="on">Başlangıç öğeleri</a><a data-t="tk">Zamanlanmış görevler</a><a data-t="sv">Servisler</a><a data-t="pg">Yüklü programlar</a><a data-t="ex">Tarayıcı uzantıları</a></div>
+      <div class="subtabs" id="sttabs"><a data-t="st" class="on">Başlangıç öğeleri</a><a data-t="tk">Zamanlanmış görevler</a><a data-t="sv">Servisler</a><a data-t="pg">Yüklü programlar</a><a data-t="ex">Tarayıcı uzantıları</a><a data-t="hd">Gizli kalıcılık</a></div>
       <div class="toolbar">
         <input type="search" id="stq" placeholder="Ara…">
         <label class="chk" id="stmsl" hidden><input type="checkbox" id="stms"> Microsoft öğelerini de göster</label>
@@ -515,9 +519,11 @@ kbd{font:11px var(--mono);background:var(--panel2);border:1px solid var(--border
         <select id="svstart" title="Başlangıç türüne göre süz" hidden><option value="">Başlangıç: tümü</option><option value="automatic">Otomatik</option><option value="manual">El ile</option><option value="disabled">Devre dışı</option></select>
         <span class="muted" id="svadmin" hidden>Servisleri yönetmek için yönetici modu gerekir.</span>
         <span class="grow"></span><span class="count" id="stcount"></span>
+        <button class="sm" id="defxadd" hidden>Dışlama ekle</button>
         <button class="sm" id="streload">Yenile</button>
       </div>
       <div class="card" id="wgcard" hidden style="margin-bottom:10px"></div>
+      <div class="muted" id="hdnote" hidden style="font-size:12px;margin-bottom:10px"></div>
       <div class="tw" id="sttable"></div>
     </section>
 
@@ -1934,7 +1940,7 @@ async function loadNet(force){
 }
 
 /* ================= BAŞLANGIÇ ================= */
-const STPARTS={st:"startup",tk:"tasks",sv:"services",pg:"programs",ex:"extensions"}, STDATA={}, STLOAD={};
+const STPARTS={st:"startup",tk:"tasks",sv:"services",pg:"programs",ex:"extensions",hd:"hidden"}, STDATA={}, STLOAD={};
 let STT="st", svcBusy=null;
 $$("#sttabs a").forEach(a=>a.onclick=()=>{
   $$("#sttabs a").forEach(x=>x.classList.toggle("on",x===a));
@@ -1967,12 +1973,13 @@ async function toggleStartup(i){ const r=STDATA.startup?.rows?.[i]; if(!r) retur
   if(res.ok){ toast(`${r.name} ${r.enabled?"devre dışı bırakıldı":"etkinleştirildi"}`); loadStartup(true,"startup"); } else toast(res.error,1); }
 window.toggleStartup=toggleStartup;
 function renderStartup(){
-  $("#stmsl").hidden = STT==="st"||STT==="pg"||STT==="ex";
+  $("#stmsl").hidden = STT!=="tk"&&STT!=="sv";
   $("#exriskl").hidden = STT!=="ex";
   $("#pgnewl").hidden = STT!=="pg";
   $("#strunl").hidden = STT!=="sv";
   $("#svstart").hidden = STT!=="sv";
   $("#svadmin").hidden = STT!=="sv"||ADMIN;
+  const hn=$("#hdnote"); hn.hidden=true; $("#defxadd").hidden = STT!=="hd"; $("#defxadd").disabled=!ADMIN; $("#defxadd").title=ADMIN?"Bir dosya ya da klasörü Microsoft Defender taramasının dışında bırakır":"Yönetici modu gerekir";
   const data=STDATA[STPARTS[STT]], el=$("#sttable"), csv=$("#p-startup .csvbtn");
   if(csv) csv.hidden=!data?.rows||!!data.err;
   if(!data?.rows||data.err){
@@ -1983,6 +1990,9 @@ function renderStartup(){
     fitTw(el);
     return;
   }
+  if(STT==="hd"){ hn.hidden=false;
+    hn.innerHTML=`Başlangıç listelerinde görünmeyen ama kendiliğinden kod çalıştırabilen kayıtlar ve Microsoft Defender dışlamaları. Çoğu bilgisayarda bu liste boştur ya da birkaç dışlama içerir; yeni kayıt uyarı üretir.`
+      +(data.notes?.length?`<br><span class="warn">${data.notes.map(esc).join(" · ")}</span>`:""); }
   const all=data.rows, q=$("#stq").value.toLowerCase(), ms=$("#stms").checked, run=$("#strun").checked;
   let n;
   if(STT==="st"){ const rows=all.filter(r=>!q||(r.name+r.cmd+r.source).toLowerCase().includes(q));
@@ -1993,6 +2003,14 @@ function renderStartup(){
   } else if(STT==="tk"){ const rows=all.filter(r=>(ms||!r.ms)&&(!q||(r.name+r.path+r.run+r.author).toLowerCase().includes(q)));
     n=table($("#sttable"),"tk",[{k:"state",l:"Durum",f:r=>`<span class="tag ${r.state==="Running"?"ok":""}">${esc(r.state)}</span>`},{k:"name",l:"Görev",f:r=>`<b>${esc(r.name)}</b>`},
       {k:"path",l:"Klasör",f:r=>`<span class="muted">${esc(r.path)}</span>`},{k:"trig",l:"Tetikleyici"},{k:"author",l:"Yazar",f:r=>esc(r.author||"")},{k:"run",l:"Çalıştırılan",f:r=>`<span class="mono muted">${esc(r.run)}</span>`,t:r=>r.run}],rows,{sort:"name",desc:false});
+  } else if(STT==="hd"){ const rows=all.filter(r=>!q||(r.name+r.cmd+r.source).toLowerCase().includes(q));
+    n=table($("#sttable"),"hd",[
+      {k:"high",l:"Risk",s:r=>r.high?1:0,f:r=>r.high?'<span class="tag bad">Yüksek</span>':'<span class="tag warn">İncele</span>',t:r=>r.high?"Yüksek":"İncele"},
+      {k:"source",l:"Tür",f:r=>`<span class="muted">${esc(r.source)}</span>`},{k:"name",l:"Ad",f:r=>`<b>${esc(r.name)}</b>`,t:r=>r.name},
+      {k:"enabled",l:"Durum",f:r=>r.enabled?'<span class="tag">Etkin</span>':'<span class="tag">Etkin değil</span>',t:r=>r.enabled?"Etkin":"Etkin değil"},
+      {k:"until",l:"Süre",s:r=>r.until||0,f:r=>r.until?`<span class="tag info" title="Bu saatte Gözcü kaldırır (yönetici modunda çalışıyorsa)">${esc(dt(r.until))}</span>`:'<span class="dim">–</span>',t:r=>r.until?dt(r.until):""},
+      {k:"cmd",l:"Çalıştırılan / değer",f:r=>`<span class="mono muted">${esc(r.cmd)}</span>`,t:r=>r.cmd},
+      {k:"_a",l:"",f:r=>r.removable&&ADMIN?`<button class="sm" data-defxrm="${esc(r.name)}">Kaldır</button>`:""}],rows,{sort:"high",empty:q?"Aramayla eşleşen kayıt yok":"Kayıt bulunamadı"});
   } else if(STT==="ex"){ const rk=$("#exrisk").checked;
     const SRC={store:["Mağaza","ok"],nostore:["Mağaza dışı","warn"],manual:["Elle yüklenmiş","bad"],program:["Başka program kurdu","warn"],policy:["Kurum ilkesi",""]};
     const rows=all.filter(r=>(!rk||r.flags.length)&&(!q||(r.name+r.id+r.browser+r.profile).toLowerCase().includes(q)));
@@ -2038,9 +2056,42 @@ function renderStartup(){
         csv:[{l:"Durum",v:r=>r.status},{l:"Servis adı",v:r=>r.name},{l:"Görünen ad",v:r=>r.display},{l:"Başlangıç",v:r=>SVMODE_TR[svMode(r)]||r.start},{l:"PID",v:r=>r.pid||""},
              {l:"Hesap",v:r=>r.user},{l:"Çalıştırılabilir",v:r=>r.bin},{l:"Açıklama",v:r=>r.desc}]});
   }
-  $("#stcount").textContent = `${n} / ${all.length}` + (STT!=="st"&&STT!=="pg"&&STT!=="ex"&&!ms?" (Microsoft dışı)":"");
+  $("#stcount").textContent = `${n} / ${all.length}` + ((STT==="tk"||STT==="sv")&&!ms?" (Microsoft dışı)":"");
 }
 $("#pgnew").addEventListener("change",renderStartup); $("#exrisk").addEventListener("change",renderStartup);
+/* Yol kutusunun altına Gözat düğmesi ve klasör listesi ekler: klasöre tıklamak hem seçer hem içine girer, dosyaya tıklamak seçer */
+function mountBrowse(ov){
+  const inp=ov.querySelector('.mdl-in[data-k="path"]'), box=document.createElement("div");
+  box.innerHTML='<button type="button" class="sm" style="margin-top:8px">Gözat…</button><div hidden><div class="brw-h"><button type="button" class="sm" data-up>↑ Üst</button><span class="mono"></span></div><div class="brw"></div></div>';
+  inp.closest("label").after(box);
+  const [go,pane]=box.children, list=pane.querySelector(".brw"), up=pane.querySelector("[data-up]"), at=pane.querySelector(".mono");
+  let req=0;
+  const open=async p=>{ const my=++req, d=await post("/api/browse",{path:p}); if(my!==req) return false;
+    if(!d.ok){ toast(d.error,1); return false; }
+    pane.hidden=false; up.disabled=d.up===null; up.dataset.p=d.up??""; at.textContent=d.path||"Sürücüler"; at.title=d.path;
+    list.innerHTML=d.items.map(i=>`<button type="button" data-p="${esc(i.path)}" ${i.dir?"data-dir":""} title="${esc(i.name)}">${i.dir?"📁":"📄"} ${esc(i.name)}</button>`).join("")+(d.cut?'<div class="muted" style="padding:5px 8px">Liste uzun; ilk 1000 öğe gösteriliyor</div>':"")||'<div class="muted" style="padding:5px 8px">Klasör boş</div>';
+    list.scrollTop=0; return true; };
+  go.onclick=async()=>{ if(!pane.hidden){ pane.hidden=true; return; } if(!await open(inp.value.trim().replace(/^"|"$/g,""))) open(""); };
+  up.onclick=()=>{ const p=up.dataset.p; inp.value=p; open(p); };
+  list.onclick=e=>{ const b=e.target.closest("button"); if(!b) return; inp.value=b.dataset.p;
+    if("dir" in b.dataset) open(b.dataset.p); else list.querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b)); };
+}
+$("#defxadd").onclick=async()=>{ let path="", choice=1, v, d;
+  do {      // yol reddedilirse pencere yazılanla yeniden açılır
+  v=await uiAsk({mount:mountBrowse,title:"Defender dışlaması ekle",text:(d?d.error+"\n\n":"")+"Dosya ya da klasörü seçin ya da tam yolunu yazın. Defender dışlanan yeri taramaz; mümkün olan en dar yolu ve süreli seçeneği kullanın.",
+    inputs:[{key:"path",label:"Yol",value:path,placeholder:"D:\\Projeler\\uygulama"}],choice,
+    choices:[{value:1,label:"1 saat"},{value:4,label:"4 saat"},{value:24,label:"24 saat"},{value:0,label:"Süresiz"}],ok:"Devam"});
+  if(!v) return;
+  path=v.path; choice=v.choice;
+  d=await post("/api/defender/exclude",{path,hours:choice,dry:true});
+  } while(!d.ok);
+  if(!await uiConfirm(`${d.path}\n\nMicrosoft Defender bu ${d.dir?"klasörü ve içindeki her şeyi":"dosyayı"} artık taramaz; buradaki bir zararlı fark edilmez.\n\nSüre: ${v.choice?v.choice+" saat (sonra Gözcü kaldırır; o sırada kapalıysa yönetici modunda ilk açılışta)":"süresiz"}`,{danger:true,title:"Bu yol taranmasın mı?",ok:"Dışla"})) return;
+  toast("Dışlama ekleniyor…"); const r=await post("/api/defender/exclude",{path:d.path,hours:v.choice});
+  toast(r.ok?"Dışlama eklendi: "+r.path:r.error,r.ok?0:1); loadStartup(false,"hidden",true); };
+$("#sttable").addEventListener("click",async e=>{ const b=e.target.closest("[data-defxrm]"); if(!b) return;
+  if(!await uiConfirm(b.dataset.defxrm+"\n\nBu dışlama kaldırılsın mı? Defender burayı yeniden tarar.",{danger:false,ok:"Kaldır"})) return;
+  b.disabled=true; const r=await post("/api/defender/unexclude",{path:b.dataset.defxrm}); b.disabled=false;
+  toast(r.ok?"Dışlama kaldırıldı":r.error,r.ok?0:1); loadStartup(false,"hidden",true); });
 $("#sttable").addEventListener("click",async e=>{ const m=e.target.closest("[data-exman]");
   if(m){ e.stopPropagation(); const r=(STDATA.extensions?.rows||[]).find(x=>x.key===m.dataset.exman); if(!r) return;
     try{ await navigator.clipboard.writeText(r.manage); toast(`Adres kopyalandı: ${r.browser} adres çubuğuna yapıştırıp Enter'a basın (${r.manage})`); }

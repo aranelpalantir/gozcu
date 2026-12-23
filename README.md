@@ -136,6 +136,17 @@ Port 8799 doluysa sıradaki boş port kullanılır; `SYSDASH_PORT` ortam değiş
 - **Kalıcılık izleme**: yeni bir başlangıç öğesi, Microsoft dışı zamanlanmış görev ya da servis eklendiğinde (ya da komutu değiştiğinde) kendiliğinden uyarı verir;
   Gözcü kapalıyken yapılan değişiklikler bir sonraki açılışta bildirilir. Yalnızca sürüm numarası değişen kayıtlar (güncellemeler), tek seferlik `RunOnce`
   kayıtları ve kullanıcı başına servislerin oturum sonekleri uyarı üretmez; şüpheli klasörden çalışan ya da şüpheli komut içeren kayıt yüksek önceliklidir.
+- **Gizli kalıcılık** (Başlangıç & Servisler → Gizli kalıcılık): başlangıç listelerinde görünmeyen ama kendiliğinden kod çalıştırabilen yerler salt okunur
+  listelenir: bir program açılınca ya da kapanınca başkasını çalıştıran kayıtlar (`Image File Execution Options` / `SilentProcessExit`), programlara yüklenen
+  DLL'ler (`AppInit_DLLs`, `AppCertDlls`) ve komut ya da betik çalıştıran WMI olay abonelikleri. Aynı yerde **Microsoft Defender dışlamaları** (yönetici gerekir)
+  ve kapatılmış gerçek zamanlı koruma da görünür. Yeni ya da değişen kayıt uyarı üretir; ilk çalıştırma sessiz referanstır, bu yüzden listeye bir kez kendiniz
+  bakın. Kilit ekranı araçlarına (`sethc.exe`, `utilman.exe`…) konan yönlendirme, betik çalıştıran WMI aboneliği ve bütün bir sürücünün dışlanması yüksek
+  önceliklidir. WMI abonelikleri 15 dakikada bir, diğerleri 3 dakikada bir okunur. Gözcü, klasör / dosya
+  dışlamaları dışında bu kayıtları silmez.
+- **Defender dışlaması ekle / kaldır** (aynı sekme; yönetici gerekir): *Gözat* ile seçilen ya da yolu yazılan bir dosya ya da klasör, onay penceresinden sonra süresiz ya da **1 / 4 / 24 saatliğine**
+  dışlanır; süresi dolanı Gözcü kaldırır (kapalıysa ya da yönetici değilse, yönetici modundaki ilk çalışmasında). Bütün sürücü, Windows, program ve kullanıcı
+  klasörlerinin kökü, Temp, İndirilenler, Ortak ve başlangıç klasörleri, ağ yolları ve joker karakterler reddedilir; uzantı ve işlem dışlaması yoktur.
+  Sonuç Defender'ın listesinden doğrulanır, her işlem olay günlüğüne yazılır. İlkeyle gelen dışlamalar yalnızca gösterilir. Telegram'dan yapılamaz.
 - **Alan adı engelleme (hosts)** (Güvenlik Duvarı sekmesi ve DNS sorguları tablosundaki *Engelle*): güvenlik duvarı alan adıyla engelleyemediği için ad
   hosts dosyasına `# Gozcu` etiketiyle yazılır ve tek tıkla kaldırılır. Dosyadaki diğer kayıtlar listelenir; internetteki başka bir adrese yönlendiren ya da
   güvenlik/güncelleme sitelerini kesen satırlar işaretlenir ve silinmeden devre dışı bırakılabilir. Dosyaya Gözcü dışında kayıt eklenirse uyarı verilir.
@@ -216,7 +227,7 @@ Panel normal kullanıcıyla da çalışır; sol alttaki **“Yönetici olarak ye
 
 ## Yerel veri dosyaları (depoya girmez)
 
-`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json`, `thermal.jsonl`, `thermal_state.json`, `reshist.jsonl`, `prochist.jsonl`, `settings.json`, `persist_snapshot.json`, `harden_undo.json`, `decoys.json`, `pin.json`, `summary_state.json`, `lan_devices.json`, `usb_devices.json`, `gozcu.log` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
+`telegram.json`, `nettraffic.json`, `baseline.json`, `fw_snapshot.json`, `suppress.json`, `alerts.jsonl`, `timed_blocks.json`, `defender_timed.json`, `thermal.jsonl`, `thermal_state.json`, `reshist.jsonl`, `prochist.jsonl`, `settings.json`, `persist_snapshot.json`, `harden_undo.json`, `decoys.json`, `pin.json`, `summary_state.json`, `lan_devices.json`, `usb_devices.json`, `gozcu.log` ve `backups/` kişisel veri içerir; `.gitignore` ile dışarıda tutulur.
 Hepsi yalnızca bu bilgisayarda durur. İndirdiğiniz IP veritabanları için `geodata/README.md`'ye bakın.
 
 ## Geliştirme ve testler

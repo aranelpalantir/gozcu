@@ -58,7 +58,7 @@ def self_command(extra=""):
     return sys.executable, f'"{os.path.abspath(__file__)}" {extra}'.strip(), syspath.SYS32
 
 
-VERSION = "0.7.7"          # version_info.txt ile aynı tutulur (tests/test_core.py denetler)
+VERSION = "0.8.0"          # version_info.txt ile aynı tutulur (tests/test_core.py denetler)
 REPO = "aranelpalantir/gozcu"
 
 from settings import Settings   # noqa: E402
@@ -3349,7 +3349,8 @@ def api_incident(q):
             out["addrs"].append(_addr_brief(ip))
     if g["named"]:
         n = g["name"]
-        for src, kind in ((CACHE["startup"].v, "Başlangıç öğesi"), (CACHE["tasks"].v, "Zamanlanmış görev"), (CACHE["services"].v, "Servis")):
+        for src, kind in ((CACHE["startup"].v, "Başlangıç öğesi"), (CACHE["tasks"].v, "Zamanlanmış görev"), (CACHE["services"].v, "Servis"),
+                          (CACHE["hidden"].v, "Gizli kalıcılık")):
             for it in (src or []):
                 text = it.get("cmd") or it.get("run") or it.get("bin") or ""
                 if incidents.touches(n, exe, text):
@@ -3408,10 +3409,14 @@ def api_startup(q):
     force = q.get("force", ["0"])[0] == "1"
     part = q.get("part", [""])[0]
     if part:
-        if part not in ("startup", "tasks", "services", "programs", "extensions"):
+        if part not in ("startup", "tasks", "services", "programs", "extensions", "hidden"):
             return {"error": "Geçersiz başlangıç sekmesi"}
+        if part == "hidden" and force:
+            CACHE["wmi"].get(True)
         rows, err = CACHE[part].get(force)
-        return {"rows": rows, "err": err}
+        if part == "hidden":
+            rows = [{**r, "until": DEFX.until(r["name"])} if r.get("removable") else r for r in rows]
+        return {"rows": rows, "err": err, **({"notes": STEALTH["notes"]} if part == "hidden" else {})}
     st, e1 = CACHE["startup"].get(force)
     tk, e2 = CACHE["tasks"].get(force)
     sv, e3 = CACHE["services"].get(force)
@@ -4755,6 +4760,8 @@ import hostsfile   # noqa: E402
 import certwatch   # noqa: E402
 import programs    # noqa: E402
 import browserext  # noqa: E402
+import stealth     # noqa: E402
+import defexcl     # noqa: E402
 import logons      # noqa: E402
 import usbwatch    # noqa: E402
 CACHE["programs"] = Cached(programs.installed, 60)
@@ -4768,6 +4775,149 @@ def _ext_rows():
 
 
 CACHE["extensions"] = Cached(_ext_rows, 120)
+
+
+def _wmi_subscriptions():
+    return stealth.wmi_rows(ps_json(stealth.PS_WMI, timeout=60))
+
+
+CACHE["wmi"] = Cached(_wmi_subscriptions, 900)      # PowerShell başlatır: izleme turlarının çoğu önbellekten okur
+STEALTH = {"ok": set(), "notes": []}                # son turda okunabilen kategoriler ve okunamayanların nedeni
+
+
+def _stealth_rows():
+    def wmi():
+        rows, err = CACHE["wmi"].get()
+        if err:
+            raise RuntimeError(err)
+        return [dict(r) for r in rows]
+    rows, STEALTH["ok"], STEALTH["notes"] = stealth.collect(stealth.Registry(), wmi, _cmd_suspicious)
+    return rows
+
+
+CACHE["hidden"] = Cached(_stealth_rows, 60)
+
+# ---- Defender dışlaması ekleme / kaldırma (kurallar defexcl.py'de)
+DEFX = defexcl.Timers(os.path.join(APP_DIR, "defender_timed.json"))
+DEFX_OWN = {}                    # Gözcü'den eklenen dışlamanın karşılaştırma anahtarı -> zaman (kendi eklediğine uyarı vermesin)
+DEFX_RETRY = {}                  # kaldırılamayan süreli dışlama -> sonraki deneme
+_DEFX_LOCK = threading.Lock()
+
+
+def _defx_key(path):
+    return persist.key_norm(f"Defender dışlaması: Yol | {path}")
+
+
+def _defx_run(script, path, present):
+    """Komutu çalıştırır ve sonucu Defender'ın listesinden doğrular. -> hata iletisi ya da ''"""
+    code, _, err = run_ps(script, 60, {"GOZCU_DEFX": path})
+    if code != 0:
+        return clean_ps_err(err) or "Defender komutu başarısız oldu"
+    for _ in range(6):
+        if bool(defexcl.find(stealth.exclusion_paths(stealth.Registry()), path)) == present:
+            return ""
+        time.sleep(0.5)
+    return "Komut hata vermedi ama Defender'ın listesi değişmedi; kurum ilkesi ya da Kurcalama Koruması engelliyor olabilir"
+
+
+def post_defx_add(b):
+    need_admin()
+    hours = b.get("hours", 0)
+    if type(hours) is not int or hours not in defexcl.HOURS:
+        return {"ok": False, "error": "Geçersiz süre"}
+    risky = [tempfile.gettempdir()] + [p for label, p in ransom.user_folders() if label == "İndirilenler"]
+    path, err = defexcl.check(b.get("path"), risky)
+    if err:
+        return {"ok": False, "error": err}
+    with _DEFX_LOCK:
+        if defexcl.find(stealth.exclusion_paths(stealth.Registry()), path):
+            return {"ok": False, "error": "Bu yol zaten dışlanmış"}
+        if b.get("dry"):
+            return {"ok": True, "path": path, "dir": os.path.isdir(path)}
+        if hours:
+            try:
+                DEFX.set(path, time.time() + hours * 3600)       # önce süre kaydı: Gözcü tam bu sırada kapansa da kaldırılsın
+            except OSError as e:
+                return {"ok": False, "error": f"Süre kaydedilemediği için dışlama eklenmedi: {e}"}
+        else:
+            DEFX.drop(path)
+        DEFX_OWN[_defx_key(path)] = time.time()
+        err = _defx_run(defexcl.PS_ADD, path, True)
+        if err:
+            DEFX_OWN.pop(_defx_key(path), None)
+            if not defexcl.find(stealth.exclusion_paths(stealth.Registry()), path):
+                DEFX.drop(path)
+            MON.add_event("action", "warn", f"Defender dışlaması eklenemedi: {path}: {err}")
+            return {"ok": False, "error": err}
+    MON.add_event("action", "warn", f"Defender dışlaması eklendi: {path} ({f'{hours} saat' if hours else 'süresiz'})")
+    CACHE["hidden"].get(True)
+    return {"ok": True, "path": path}
+
+
+def post_browse(b):
+    """Dışlama penceresindeki Gözat listesi."""
+    try:
+        drives = [p.mountpoint for p in psutil.disk_partitions(all=False) if p.fstype]
+        return {"ok": True, **defexcl.browse(b.get("path"), drives)}
+    except PermissionError:                  # do_POST bunu "yönetici gerekir" sanmasın
+        return {"ok": False, "error": "Bu klasörü açma izni yok"}
+    except (OSError, ValueError) as e:
+        return {"ok": False, "error": getattr(e, "strerror", None) or str(e)}
+
+
+def post_defx_remove(b):
+    need_admin()
+    with _DEFX_LOCK:
+        path = defexcl.find(stealth.exclusion_paths(stealth.Registry()), b.get("path"))
+        if not path:
+            return {"ok": False, "error": "Bu dışlama listede yok (ilkeyle gelen dışlamalar buradan kaldırılamaz)"}
+        err = _defx_run(defexcl.PS_REMOVE, path, False)
+        if err:
+            return {"ok": False, "error": err}
+        DEFX.drop(path)
+        DEFX_OWN.pop(_defx_key(path), None)
+    MON.add_event("action", "info", f"Defender dışlaması kaldırıldı: {path}")
+    CACHE["hidden"].get(True)
+    return {"ok": True}
+
+
+def defx_expire(now):
+    """Süresi dolan dışlamaları kaldırır. Yönetici değilse kayıt durur, yönetici modunda kaldırılır."""
+    if not ADMIN or not DEFX.items:
+        return
+    with _DEFX_LOCK:
+        current = stealth.exclusion_paths(stealth.Registry())
+        for path in list(DEFX.items):
+            if not defexcl.find(current, path):      # başka yerden kaldırılmış: sonradan yeniden eklenirse bu süre ona uygulanmasın
+                DEFX.drop(path)
+        for path in DEFX.due(now):
+            if now < DEFX_RETRY.get(path, 0):
+                continue
+            err = _defx_run(defexcl.PS_REMOVE, defexcl.find(current, path), False)
+            if err:
+                DEFX_RETRY[path] = now + 600
+                MON.add_alert_cool(("defx", path), 6 * 3600, "warn",
+                                   f"Süresi dolan Defender dışlaması kaldırılamadı: {path}: {err}. Windows Güvenliği'nden kaldırın.",
+                                   name="Defender dışlaması")
+                continue
+            DEFX.drop(path)
+            DEFX_RETRY.pop(path, None)
+            MON.add_event("action", "info", f"Süreli Defender dışlaması doldu, kaldırıldı: {path}")
+            CACHE["hidden"].t = 0
+
+
+def _defx_loop():
+    while True:
+        try:
+            defx_expire(time.time())
+        except Exception:
+            traceback.print_exc()
+        time.sleep(20)
+
+
+def _defx_own(key):
+    """Bu uyarı, son 10 dakikada Gözcü'den eklenen dışlama için mi?"""
+    return key[1] == "defex" and time.time() - DEFX_OWN.get(key[2], 0) < 600
 LOGONS = logons.LogonWatch()
 
 
@@ -4941,7 +5091,11 @@ def _persist_collect():
     tk, e2 = CACHE["tasks"].get(True)
     sv, e3 = CACHE["services"].get(True)
     # okunamayan liste görüntüye girmez: "hepsi silindi" diye yanlış olay üretmesin
-    return persist.snapshot(None if e1 else st, None if e2 else tk, None if e3 else sv, ignore_tasks=("\\" + TASK_NAME,))
+    snap = persist.snapshot(None if e1 else st, None if e2 else tk, None if e3 else sv, ignore_tasks=("\\" + TASK_NAME,))
+    hid, e4 = CACHE["hidden"].get(True)
+    if e4:
+        return snap, set()
+    return {**snap, **stealth.snapshot(hid, STEALTH["ok"])}, stealth.high_keys(hid)
 
 
 def _hosts_report(prev, entries, closed):
@@ -4989,11 +5143,13 @@ def _persist_watch_loop():
     time.sleep(20)          # açılıştaki yoğunluk geçsin
     while True:
         try:
-            cur = _persist_collect()
+            cur, high = _persist_collect()
             prev = PWATCH["snap"]
             if prev is not None:
-                alerts, events = persist.diff(prev, cur, _cmd_suspicious, closed)
+                alerts, events = persist.diff(prev, cur, _cmd_suspicious, closed, high)
                 for key, lvl, msg, name in alerts:
+                    if _defx_own(key):
+                        continue
                     # karşılaştırma yalnızca değişiklik anında uyarı üretir; kısa bekleme süresi, silinip yeniden eklenen
                     # kaydın (zararlı kendini geri yazdı) yeniden uyarılmasını sağlar
                     MON.add_alert_cool(key, 300, lvl, msg, name=name)
@@ -5926,6 +6082,7 @@ POST_ROUTES = {
     "/api/lan/meta": post_lan_meta, "/api/lan/forget": post_lan_forget, "/api/lan/sweep": post_lan_sweep, "/api/lan/ports": post_lan_ports,
     "/api/lan/upnp": post_lan_upnp, "/api/locks": post_locks, "/api/locks/delete": post_locks_delete,
     "/api/programs/uninstall": post_program_uninstall, "/api/winget/check": post_winget_check, "/api/winget/upgrade": post_winget_upgrade, "/api/lan/trust": post_lan_trust, "/api/oui/download": post_oui_download,
+    "/api/browse": post_browse, "/api/defender/exclude": post_defx_add, "/api/defender/unexclude": post_defx_remove,
     "/api/hosts/block": post_hosts_block, "/api/hosts/unblock": post_hosts_unblock, "/api/hosts/line": post_hosts_line, "/api/geo/download": post_geo_download,
 }
 
@@ -6243,6 +6400,7 @@ def main():
     _timed_load()
     trim_alert_log()
     threading.Thread(target=timed_loop, daemon=True).start()
+    threading.Thread(target=_defx_loop, daemon=True).start()
     threading.Thread(target=fw_watch_loop, daemon=True).start()
     if NOTIFY is not None:
         NOTIFY.make_buttons, NOTIFY.on_action = _tg_buttons, _tg_action

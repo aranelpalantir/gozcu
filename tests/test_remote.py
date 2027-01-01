@@ -162,7 +162,7 @@ def test_alert_message_is_sent_with_inline_keyboard(tg):
     orig = tg.q.get
     n = {"i": 0}
 
-    def get():
+    def get(timeout=None):
         n["i"] += 1
         if n["i"] > 1:
             raise SystemExit

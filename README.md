@@ -11,7 +11,7 @@ Sunucu yalnızca `127.0.0.1` üzerinde çalışır ve varsayılan olarak hiçbir
 ya da başlattığınız şeyler çıkar: **Telegram bildirimleri** (yalnızca kendi botunuza gider), **güncelleme denetimi** (GitHub'ın herkese açık
 sürüm listesi okunur; varsayılan kapalı), **IP veritabanını indir** ve **üretici listesini indir** düğmeleri (db-ip.com, ieee.org) ve **adres inceleme**deki çevrimiçi sorgular (yalnızca bastığınız sorgu) ve **güncel olmayan program denetimi** (`winget`, yalnızca “Güncellemeleri denetle”ye bastığınızda). Çevrimdışı IP veritabanı kullanır; sorgular internete çıkmaz.
 
-> **Durum: beta (v0.7.x).** Yönetici gerektiren bazı özellikler (ülke engelleme, açılışta başlatma, yedekten geri yükleme) sınırlı test edildi.
+> **Durum: beta.** Yönetici gerektiren bazı özellikler (ülke engelleme, açılışta başlatma, yedekten geri yükleme) sınırlı test edildi.
 > Hata ya da güvenlik açığı bildirmek için bkz. [SECURITY.md](SECURITY.md).
 
 > **Uyarı:** Panel güvenlik duvarı kuralları ekler/siler, interneti kesebilir ve işlem sonlandırabilir. Yalnızca kendi bilgisayarınızda,
@@ -221,7 +221,7 @@ Panel normal kullanıcıyla da çalışır; sol alttaki **“Yönetici olarak ye
 - **Günlük Telegram özeti:** aynı pencerede bir saat (0–23) seçerseniz günde bir kez tek mesaj gelir: son 24 saatin uyarıları, sistemde ne değişti
   (yeni program, yeni cihaz, yeni başlangıç/görev/servis kaydı, hosts ve güvenlik duvarı değişiklikleri), CPU/bellek, dolmak üzere olan diskler ve
   en çok veri kullanan programlar. Bilgisayar o saatte kapalıysa özet aynı gün Gözcü açıldığında gönderilir. *Özeti şimdi gönder* ile denenebilir.
-- **Uyarıları yönetme:** her uyarının yanında *Sustur* (işlem + tür bazlı, *Susturulanlar* listesinden geri alınır; Telegram'a da gitmez), kalıcı **Uyarı geçmişi** (`alerts.jsonl`).
+- **Uyarıları yönetme:** her uyarının yanında *Sustur* (1 gün, 7 gün ya da süresiz; işlem + tür bazlı, sertifika / cihaz / adres uyarılarında yalnızca o konu; orta öncelikliyi susturmak yüksek öncelikliyi kapatmaz; *Susturulanlar* listesinden geri alınır; Telegram'a da gitmez), kalıcı **Uyarı geçmişi** (`alerts.jsonl`).
 - **Süreli program engelleme:** bir programın internetini 15 dk / 1 saat / 4 saat ya da süresiz kesin; süre dolunca kendiliğinden kalkar.
 - **Açılışta başlat:** sol alttaki düğme, oturum açılınca arka planda yönetici yetkisiyle başlatan bir zamanlanmış görev (`Gozcu`) oluşturur.
 

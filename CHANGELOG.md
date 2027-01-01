@@ -2,6 +2,26 @@
 
 Her sürümün başlığı etiket adıyla aynıdır (`## v0.5.0`); GitHub sürüm sayfasındaki notlar bu dosyadaki ilgili bölümden alınır.
 
+## v0.8.1
+
+Önemli uyarıların kaybolabildiği yerler kapatıldı.
+
+### Düzeltildi
+
+- **Süreli internet kesme kalıcı olabiliyordu**: açılma zamanı yalnızca bellekte duruyordu; kesinti sürerken Gözcü ya da bilgisayar yeniden başlarsa internet kendiliğinden açılmıyordu. Artık zaman diske yazılıyor, süre dolunca kuralın gerçekten silindiği doğrulanıyor, silinemezse yeniden deneniyor ve uyarı veriliyor. Açmak için Gözcü'nün yönetici olarak çalışması gerekir.
+- **“Sustur” fazlasını kapatıyordu**: kök sertifika, USB, yerel ağ, hosts, UPnP ve oturum açma uyarılarından birini susturmak o türün tamamını süresiz kapatıyordu. Artık yalnızca o sertifika, cihaz, adres ya da kayıt susturuluyor. Orta öncelikli bir uyarıyı susturmak aynı türün yüksek öncelikli uyarısını (ör. fidye yazılımı şüphesi) kapatmıyor.
+- **Güvenlik duvarı ikinci kez kapatılınca uyarı gelmiyordu**: aynı değişiklik Gözcü açık kaldığı sürece bir kez bildiriliyordu. Artık her kapatılışında uyarı geliyor; yönlendiricide (UPnP) yeniden açılan aynı port için 12 saatte bir.
+- **Telegram'da önemli uyarı düşebiliyordu**: 10 dakikalık mesaj sınırını sıradan uyarılar doldurursa yüksek öncelikli uyarı gönderilmiyordu. Artık yüksek önceliklilerin ayrı payı var. Sınıra takılan ya da bağlantı yokken oluşan uyarılar bekletiliyor ve sonra saatleriyle birlikte toplu gönderiliyor; çok birikirse ya da 6 saatten eskiyse sıradan uyarılar yalnızca sayı olarak yazılıyor.
+- **Değiştirilen program “imzalı” kalabiliyordu**: imza sonucu dosya değişse bile aynı kalıyordu. Artık dosyanın boyutu ya da tarihi değiştiyse imza yeniden denetleniyor.
+- **Açık kalan panel, Gözcü yeniden başlayınca yeni uyarıları göstermiyordu**; duraklatılan panelde de uyarılar ve bildirimler duruyordu. Duraklatma artık yalnızca sayfayı donduruyor.
+- **Aramalar İ harfini bulamıyordu**: “imzasız” yazınca “İmzasız” geçen kayıtlar çıkmıyordu.
+
+### İyileştirildi
+
+- Susturma artık 1 gün, 7 gün ya da süresiz olabiliyor; Telegram'daki *Sustur* düğmesi 1 gün geçerli. Susturulan uyarılar Uyarı geçmişi'nde “susturuldu” işaretiyle görünüyor.
+- Önceki sürümlerde konan susturmalar aynen geçerli kalır ve o türdeki her şeyi kapatmayı sürdürür. Varsa Gözcü bir kez uyarır; *Susturulanlar* listesinden gözden geçirin.
+- Sürüm derlemesi testler geçmeden ve etiket sürüm numarasıyla eşleşmeden yayımlanmıyor.
+
 ## v0.8.0
 
 ### Yeni

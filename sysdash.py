@@ -58,7 +58,7 @@ def self_command(extra=""):
     return sys.executable, f'"{os.path.abspath(__file__)}" {extra}'.strip(), syspath.SYS32
 
 
-VERSION = "0.8.0"          # version_info.txt ile aynı tutulur (tests/test_core.py denetler)
+VERSION = "0.8.1"          # version_info.txt ile aynı tutulur (tests/test_core.py denetler)
 REPO = "aranelpalantir/gozcu"
 
 from settings import Settings   # noqa: E402
@@ -468,6 +468,41 @@ def rdns(ip):
 SIG = {}           # exe yolu (lower) -> {"s": durum, "n": imzalayan}
 _sig_pending = set()
 _sig_lock = threading.Lock()
+SIG_STAMP = {}     # exe yolu (lower) -> imza okunduğu andaki (boyut, değişme zamanı); değiştiyse imza yeniden okunur
+
+
+def _file_stamp(path):
+    """Dosyanın (boyut, değişme zamanı) damgası; okunamıyorsa None. Ağ yolları beklemeye yol açabileceği için okunmaz."""
+    if path.startswith(("\\\\", "//")):
+        return None
+    try:
+        st = os.stat(path)
+        return st.st_size, st.st_mtime_ns
+    except (OSError, ValueError):
+        return None
+
+
+def sig_refresh(path):
+    """Dosya imza okunduktan sonra değiştiyse eski sonucu atar: aynı yola konan başka bir program "imzalı" sayılmasın."""
+    k = (path or "").lower()
+    if k not in SIG:
+        return
+    old = SIG_STAMP.get(k)           # None: imza okunurken dosya yoktu; şimdi varsa o da yeni bir dosyadır
+    cur = _file_stamp(path)
+    if cur is not None and cur != old:
+        with _sig_lock:
+            SIG.pop(k, None)
+            SIG_STAMP.pop(k, None)
+
+
+def _sig_store(path, entry, stamp):
+    """İmza sonucunu, imza okunmadan ÖNCE alınan dosya damgasıyla kaydeder."""
+    k = path.lower()
+    SIG[k] = entry
+    if stamp is None:
+        SIG_STAMP.pop(k, None)
+    else:
+        SIG_STAMP[k] = stamp
 
 
 SIG_BATCH = 20            # tek PowerShell'de bakılan dosya (büyük gruplar açılışta zaman aşımına uğruyordu)
@@ -478,6 +513,7 @@ _sig_fail = {}            # yol (lower) -> [deneme sayısı, sonraki deneme zama
 def sig_request(path):
     if not path:
         return
+    sig_refresh(path)
     k = path.lower()
     with _sig_lock:
         if k not in SIG and path not in _sig_pending and k not in _sig_fail:
@@ -491,7 +527,7 @@ def _sig_failed(p):
     n = (_sig_fail.get(k) or [0])[0] + 1
     if n > SIG_RETRIES:
         _sig_fail.pop(k, None)
-        SIG[k] = {"s": "Unknown", "n": ""}
+        _sig_store(p, {"s": "Unknown", "n": ""}, _file_stamp(p))
     else:
         _sig_fail[k] = [n, time.time() + 60 * n, p]
 
@@ -507,6 +543,7 @@ def _sig_worker():
             batch = list(_sig_pending)[:SIG_BATCH]
         if not batch:
             continue
+        stamps = {p.lower(): _file_stamp(p) for p in batch}
         tmp = os.path.join(tempfile.gettempdir(), f"sysdash_sig_{os.getpid()}.json")
         try:
             with open(tmp, "w", encoding="utf-8") as f:
@@ -531,7 +568,7 @@ def _sig_worker():
                     cn = signer
                     if "CN=" in signer:
                         cn = signer.split("CN=", 1)[1].split(",")[0].strip('"')
-                    SIG[p.lower()] = _sig_entry(p, status, cn)
+                    _sig_store(p, _sig_entry(p, status, cn), stamps.get(p.lower()))
                     _sig_fail.pop(p.lower(), None)
                     got.add(p)
                 for p in batch:
@@ -674,6 +711,7 @@ class Monitor(threading.Thread):
         self.stats = Counter()
         self.ready = False
         self.alert_cool = {}
+        self.sup_seen = {}                # susturulan uyarı anahtarı -> geçmişe son yazılma zamanı
         self.high_since = {}
         self.last_disk_chk = 0
         self.last_leak_sample = 0
@@ -732,9 +770,30 @@ class Monitor(threading.Thread):
     def _cat(key):
         return key[0] if isinstance(key, tuple) and key and isinstance(key[0], str) else ""
 
+    SUP_LOG_SECS = 6 * 3600
+
+    def _muted(self, key, cat, level, msg, data):
+        """Uyarı susturulmuşsa True. Susturulan uyarı gösterilmez ve gönderilmez, ama geçmişe "susturuldu" işaretiyle
+        (aynı program ve tür için 6 saatte en çok bir kez) yazılır: neyin kaçırıldığı sonradan görülebilsin."""
+        item = alert_item(key)
+        if item:
+            data["item"] = item
+        if not (cat and is_suppressed(cat, data.get("name"), data.get("parent", ""), level, item)):
+            return False
+        now = time.time()
+        seen = (cat, str(data.get("name")).lower(), level, item)      # tam anahtar değil: her uzak adres ayrı satır yazmasın
+        with self.ev_lock:
+            if now - self.sup_seen.get(seen, 0) < self.SUP_LOG_SECS:
+                return True
+            if len(self.sup_seen) >= self.ALERT_KEYS_MAX:
+                self.sup_seen.clear()
+            self.sup_seen[seen] = now
+        persist_alert({"t": now, "level": level, "msg": msg, "cat": cat, "sup": True, **data})
+        return True
+
     def add_alert(self, key, level, msg, **data):
         cat = self._cat(key)
-        if cat and is_suppressed(cat, data.get("name"), data.get("parent", "")):
+        if self._muted(key, cat, level, msg, data):
             return
         with self.ev_lock:
             if key in self.alert_keys:
@@ -749,7 +808,7 @@ class Monitor(threading.Thread):
     def add_alert_cool(self, key, cooldown, level, msg, **data):
         """Tekrarlayabilen uyarı: aynı anahtar için `cooldown` saniye içinde bir kez."""
         cat = self._cat(key)
-        if cat and is_suppressed(cat, data.get("name"), data.get("parent", "")):
+        if self._muted(key, cat, level, msg, data):
             return
         now = time.time()
         with self.ev_lock:
@@ -1196,6 +1255,14 @@ class Monitor(threading.Thread):
 NOTIFY = None
 
 
+def write_json_atomic(path, obj):
+    """Önce geçici dosyaya yazar, sonra yerine koyar: yazarken elektrik kesilirse eski dosya sağlam kalır."""
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
 # ---- Susturulan uyarilar ("cat|islem adi") ve kalici uyari gecmisi
 SUP_FILE = os.path.join(APP_DIR, "suppress.json")
 SUPPRESS = {}
@@ -1203,31 +1270,76 @@ ALERT_LOG = os.path.join(APP_DIR, "alerts.jsonl")
 _alog_lock = threading.Lock()
 
 
-def _sup_key(cat, name, parent=""):
-    return f"{cat}|{(name or '').lower()}" + (f"|{parent.lower()}" if parent else "")
+# Bu türlerde uyarının adı sabittir ("kök sertifika", "USB", "yerel ağ"...): ada göre susturmak bütün türü kapatır.
+# Bu yüzden yalnızca uyarının konusu (sertifika, cihaz, kaynak adres, port kaydı...) susturulur.
+ITEM_CATS = {"rootca", "logon", "usb", "hosts", "lan", "arp", "upnp"}
 
 
-def is_suppressed(cat, name, parent=""):
-    """Kural 'cat|ad' tum uyarilari, 'cat|ad|ust' yalnizca o ust islem tarafindan baslatilanlari susturur."""
+def alert_item(key):
+    """Sabit adlı türlerde uyarının konusu (anahtarın türden sonraki kısmı); öteki türlerde boş."""
+    if isinstance(key, tuple) and len(key) > 1 and key[0] in ITEM_CATS:
+        return "|".join(str(x) for x in key[1:])
+    return ""
+
+
+def _sup_key(cat, name, parent="", item="", level=""):
+    """Yüksek düzeyde konan kural ayrı anahtarda durur: 1 günlük yüksek susturma, süresiz orta susturmayı silmesin."""
+    return (f"{cat}|{(name or '').lower()}" + (f"|{parent.lower()}" if parent else "")
+            + (f"|#{item.lower()}" if item else "") + ("|!high" if level == "high" else ""))
+
+
+def is_suppressed(cat, name, parent="", level="", item=""):
+    """Kural 'cat|ad' tum uyarilari, 'cat|ad|ust' yalnizca o ust islem tarafindan baslatilanlari, 'cat|ad|#konu' yalnizca
+    o konuyu susturur. Orta düzeyde konan kural yüksek öncelikli uyarıyı kapsamaz; süresi dolan kural geçersizdir.
+    (0.8.0 ve öncesinin kurallarında düzey ve süre yoktur: her düzeyi, süresiz kapsarlar.)"""
     if not name:
         return False
-    return _sup_key(cat, name) in SUPPRESS or (bool(parent) and _sup_key(cat, name, parent) in SUPPRESS)
+    keys = [_sup_key(cat, name)]
+    if parent:
+        keys.append(_sup_key(cat, name, parent))
+    if item:
+        keys.append(_sup_key(cat, name, "", item))
+    for k in keys + [k + "|!high" for k in keys]:
+        r = SUPPRESS.get(k)
+        if r is None or (r.get("until") and time.time() >= r["until"]):
+            continue
+        if level == "high" and r.get("level") not in (None, "high"):
+            continue
+        return True
+    return False
 
 
 def _sup_save():
+    now = time.time()
+    for k, r in list(SUPPRESS.items()):        # süresi dolanlar
+        if r.get("until") and now >= r["until"]:
+            SUPPRESS.pop(k, None)
     try:
-        with open(SUP_FILE, "w", encoding="utf-8") as f:
-            json.dump(list(SUPPRESS.values()), f, ensure_ascii=False)
+        write_json_atomic(SUP_FILE, list(SUPPRESS.values()))
     except OSError:
         pass
+
+
+def _sup_notice_old():
+    """0.8.0 ve öncesinde konan susturmalar bütün türü, her düzeyde ve süresiz kapatır: bir kez haber ver."""
+    old = [r for r in SUPPRESS.values() if "level" not in r and not r.get("noted")]
+    if not old:
+        return
+    for r in old:
+        r["noted"] = True
+    _sup_save()
+    names = ", ".join(f'{r["name"]} ({r["cat"]})' for r in old[:5]) + (f" (+{len(old) - 5})" if len(old) > 5 else "")
+    MON.add_alert(("supold",), "warn",
+                  f"Önceki sürümden kalan {len(old)} susturma, yüksek öncelikliler dahil o türdeki bütün uyarıları süresiz kapatıyor: "
+                  f"{names}. Canlı Akış'taki “Susturulanlar” düğmesinden gözden geçirin; yeni susturmalar daha dar ve süreli olabiliyor.")
 
 
 def _sup_load():
     try:
         with open(SUP_FILE, "r", encoding="utf-8") as f:
             for r in json.load(f):
-                SUPPRESS[_sup_key(r["cat"], r["name"], r.get("parent", ""))] = r
-    except (OSError, ValueError, KeyError):
+                SUPPRESS[_sup_key(r["cat"], r["name"], r.get("parent", ""), r.get("item", ""), r.get("level", ""))] = r
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
 
 
@@ -1238,6 +1350,8 @@ def persist_alert(ev):
             row["exe"] = ev.get("exe") or (MON.snapshot.get("procs", {}).get(ev.get("pid")) or {}).get("exe") or ""
         except Exception:
             row["exe"] = ""
+        if ev.get("sup"):
+            row["sup"] = True
         with _alog_lock, open(ALERT_LOG, "a", encoding="utf-8") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
     except OSError:
@@ -1246,12 +1360,20 @@ def persist_alert(ev):
 
 def trim_alert_log(max_bytes=2 * 1024 * 1024, keep=3000):
     try:
-        if os.path.getsize(ALERT_LOG) <= max_bytes:
-            return
-        with open(ALERT_LOG, "r", encoding="utf-8") as f:
-            lines = f.readlines()[-keep:]
-        with open(ALERT_LOG, "w", encoding="utf-8") as f:
-            f.writelines(lines)
+        with _alog_lock:
+            if os.path.getsize(ALERT_LOG) <= max_bytes:
+                return
+            with open(ALERT_LOG, "r", encoding="utf-8") as f:
+                lines = f.readlines()
+            # susturulanlar gerçek uyarıları dosyadan itmesin: ayrı, küçük bir pay
+            sup = [i for i, x in enumerate(lines) if '"sup": true' in x]
+            drop = set(sup[:-max(1, keep // 6)])
+            muted = set(sup)
+            rest = [i for i in range(len(lines)) if i not in muted]
+            drop.update(rest[:-keep])
+            lines = [x for i, x in enumerate(lines) if i not in drop]
+            with open(ALERT_LOG, "w", encoding="utf-8") as f:
+                f.writelines(lines)
     except OSError:
         pass
 
@@ -2395,16 +2517,18 @@ def api_process(q):
     d["parents"] = chain
     d["children"] = [{"pid": c.pid, "name": safe(c.name, "?")} for c in safe(lambda: p.children(), [])]
     d["connections"] = [c for c in MON.snapshot["conns"] if c["pid"] == pid]
+    sig_refresh(d["exe"])
     s = sig_of(d["exe"])
     if d["exe"] and not s:
         try:
+            stamp = _file_stamp(d["exe"])
             r = ps_json("$s=Get-AuthenticodeSignature -LiteralPath $env:SYSDASH_ARG; [pscustomobject]@{s=\"$($s.Status)\";"
                         " n=$(if($s.SignerCertificate){$s.SignerCertificate.Subject}else{''})} | ConvertTo-Json -Compress",
                         timeout=30, env_extra={"SYSDASH_ARG": d["exe"]})
             if r:
                 n = r[0].get("n") or ""
                 s = _sig_entry(d["exe"], r[0].get("s"), n.split("CN=", 1)[1].split(",")[0].strip('"') if "CN=" in n else n)
-                SIG[d["exe"].lower()] = s
+                _sig_store(d["exe"], s, stamp)
         except Exception:
             pass
     d["sig"] = s
@@ -2726,10 +2850,13 @@ def api_ports(q):
     return {"ports": compute_ports(fw or []), "fw_loaded": bool(fw)}
 
 
+RUN_ID = secrets.token_hex(6)      # her başlangıçta değişir: açık kalan panel, olay sayacının sıfırlandığını anlar
+
+
 def api_events(q):
     since = int(q.get("since", ["0"])[0])
     evs = [e for e in MON.events if e["id"] > since]
-    return {"events": evs[-1500:], "last": MON.event_id, "stats": dict(MON.stats)}
+    return {"events": evs[-1500:], "last": MON.event_id, "run": RUN_ID, "stats": dict(MON.stats)}
 
 
 def api_firewall(q):
@@ -2745,7 +2872,7 @@ def api_firewall(q):
 def api_fwlog(q):
     since = int(q.get("since", ["0"])[0])
     rows = [r for r in MON.fwlog if r["id"] > since]
-    return {"rows": rows[-2000:], "last": MON.fwlog_id, "status": MON.fwlog_status}
+    return {"rows": rows[-2000:], "last": MON.fwlog_id, "run": RUN_ID, "status": MON.fwlog_status}
 
 
 def api_etw(q):
@@ -2853,7 +2980,8 @@ def _tg_buttons(ev):
     if pr and pr.get("name", "").lower() not in PROTECTED and pid not in (0, 4, os.getpid()):
         out.append(("İşlemi askıya al", "suspend", {"pid": pid, "name": pr["name"], "created": float(pr.get("created") or 0)}))
     if ev.get("cat") and ev.get("name"):
-        out.append(("Sustur", "mute", {"cat": ev["cat"], "name": ev["name"], "parent": ev.get("parent") or "",
+        out.append(("Sustur (1 gün)", "mute", {"cat": ev["cat"], "name": ev["name"], "parent": ev.get("parent") or "",
+                                       "level": ev.get("level") or "", "item": ev.get("item") or "",
                                        "example": str(ev.get("msg") or "")[:200]}))
     return out
 
@@ -2885,9 +3013,8 @@ def _tg_action(action, payload):
         MON.add_event("action", "warn", f"Telegram'dan uzaktan askıya alındı: {name} (PID {pid})", pid=pid, name=name)
         return True, f"{name} (PID {pid}) askıya alındı. Gözcü panelinden devam ettirebilir ya da sonlandırabilirsiniz."
     if action == "mute":
-        r = post_suppress_add({"cat": payload.get("cat"), "name": payload.get("name"), "parent": payload.get("parent"),
-                               "example": payload.get("example")})
-        return (True, f"{payload.get('name')} · {payload.get('cat')} uyarıları susturuldu (panelde “Susturulanlar”dan geri açılır).") \
+        r = post_suppress_add({**{k: payload.get(k) for k in ("cat", "name", "parent", "level", "item", "example")}, "days": 1})
+        return (True, f"{payload.get('name')} · {payload.get('cat')} uyarısı 1 gün susturuldu (panelde “Susturulanlar”dan geri açılır).") \
             if r.get("ok") else (False, str(r.get("error") or "Susturulamadı"))
     return False, "Bilinmeyen eylem."
 
@@ -3242,23 +3369,38 @@ def find_running():
 
 
 def api_suppress(q):
-    return {"rules": sorted(SUPPRESS.values(), key=lambda r: -r.get("t", 0))}
+    now = time.time()
+    return {"rules": sorted((r for r in SUPPRESS.values() if not r.get("until") or now < r["until"]),
+                            key=lambda r: -r.get("t", 0)), "now": now}
 
 
 def post_suppress_add(b):
     cat, name = str(b.get("cat", "")).strip(), str(b.get("name", "")).strip()
-    parent = str(b.get("parent", "")).strip()
+    parent = str(b.get("parent") or "").strip()
+    item = str(b.get("item") or "").strip() if cat in ITEM_CATS else ""
+    level = "high" if b.get("level") == "high" else "warn"
     if not cat or not name:
         return {"ok": False, "error": "Bu uyarı türü susturulamaz (işlem adı yok)"}
-    key = _sup_key(cat, name, parent)
-    SUPPRESS[key] = {"cat": cat, "name": name, "parent": parent, "key": key, "t": time.time(),
-                     "example": str(b.get("example", ""))[:200]}
+    if cat in ITEM_CATS and not item:
+        return {"ok": False, "error": "Neyin susturulacağı belli değil; sayfayı yenileyip yeniden deneyin"}
+    try:
+        days = max(0, min(365, int(b.get("days") or 0)))
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "Geçersiz süre"}
+    now = time.time()
+    key = _sup_key(cat, name, parent, item, level)
+    until = now + days * 86400 if days else 0
+    old = SUPPRESS.get(key)
+    # Geçerli ve daha uzun süren bir kural (ör. eski bir Telegram mesajındaki düğmeyle) kısaltılmaz.
+    if not (old and (not old.get("until") or (until and old["until"] >= until))):
+        SUPPRESS[key] = {"cat": cat, "name": name, "parent": parent, "item": item, "level": level, "key": key, "t": now,
+                         "until": until, "example": str(b.get("example") or "")[:200]}
     _sup_save()
-    low, plow = name.lower(), parent.lower()
     MON.alerts = deque((a for a in MON.alerts
-                        if not (a.get("cat") == cat and (a.get("name") or "").lower() == low
-                                and (not plow or (a.get("parent") or "").lower() == plow))), maxlen=500)
-    MON.add_event("action", "info", f"Uyarı susturuldu: {name} · {cat}" + (f" (üst işlem: {parent})" if parent else ""))
+                        if not is_suppressed(a.get("cat"), a.get("name"), a.get("parent", ""), a.get("level"), a.get("item", ""))),
+                       maxlen=500)
+    MON.add_event("action", "info", f"Uyarı susturuldu ({f'{days} gün' if days else 'süresiz'}): {name} · {cat}"
+                  + (f" (üst işlem: {parent})" if parent else "") + (f" ({item})" if item else ""))
     return {"ok": True}
 
 
@@ -3272,7 +3414,8 @@ def post_suppress_remove(b):
     return {"ok": True}
 
 
-def _alert_rows(days):
+def _alert_rows(days, muted=False):
+    """Kalıcı uyarı geçmişi; susturulmuş uyarılar yalnızca `muted` istenirse gelir (özet ve olay dosyası onları saymaz)."""
     lo = time.time() - days * 86400
     rows = []
     try:
@@ -3282,7 +3425,7 @@ def _alert_rows(days):
                     r = json.loads(line)
                 except ValueError:
                     continue
-                if isinstance(r, dict) and r.get("t", 0) >= lo:
+                if isinstance(r, dict) and r.get("t", 0) >= lo and (muted or not r.get("sup")):
                     rows.append(r)
     except OSError:
         pass
@@ -3291,7 +3434,10 @@ def _alert_rows(days):
 
 def api_alerthistory(q):
     days = max(1, min(365, int(q.get("days", ["30"])[0])))
-    return {"rows": _alert_rows(days)[-3000:][::-1], "days": days}
+    rows = _alert_rows(days, q.get("muted", ["0"])[0] == "1")
+    # ayrı paylar: susturulanlar gerçek uyarıları listeden itmesin
+    rows = [r for r in rows if not r.get("sup")][-3000:] + [r for r in rows if r.get("sup")][-500:]
+    return {"rows": sorted(rows, key=lambda r: -(r.get("t") or 0)), "days": days}
 
 
 # ---- Olay dosyası: aynı programa ait uyarılar tek olay altında (mantık incidents.py'de; yeni izleme yok)
@@ -3388,9 +3534,13 @@ def _timed_load():
 
 def timed_loop():
     """Suresi dolan program engellerini kaldirir (yonetici gerekir; degilse sonraki denemede)."""
+    trimmed = time.time()
     while True:
         time.sleep(20)
         now = time.time()
+        if now - trimmed > 3600:          # uyarı geçmişi yalnızca açılışta değil, çalışırken de kırpılır
+            trimmed = now
+            trim_alert_log()
         for exe, until in list(TIMED.items()):
             if now < until:
                 continue
@@ -3754,7 +3904,12 @@ def post_block(b):
 
 KILL_PREFIX = "SysDash İnternet Kesici"
 NETCUT = {"on": False, "until": 0}
-_netcut_timer = None
+# Bitiş zamanı diskte durur: Gözcü ya da bilgisayar kesinti sürerken yeniden başlarsa internet yine süresinde açılır.
+NETCUT_FILE = os.path.join(APP_DIR, "netcut.json")
+NETCUT_RETRY = 30                 # kural silinemezse kaç saniye sonra yeniden denenir
+_netcut_lock = threading.RLock()  # durum okuma, kesme ve süresi dolanı açma birbirine karışmasın
+_netcut_next = 0.0
+_netcut_mono = None               # aynı bitişin saat değişikliğinden etkilenmeyen (monotonic) karşılığı
 
 
 def non_private_cidrs():
@@ -3806,69 +3961,174 @@ def fw_stamp():
     return tuple(out)
 
 
-def netcut_status():
+# Kesme kurallarının sayısı; sorgu hata verirse (ör. güvenlik duvarı hizmeti yanıt vermiyor) "hata" yazar, "0" değil.
+_NETCUT_COUNT = ("$e = $null; $r = @(Get-NetFirewallRule -DisplayName ($env:SYSDASH_ARG + '*') -ErrorAction SilentlyContinue"
+                 " -ErrorVariable e); if (@($e).Count) { 'hata' } else { $r.Count }")
+
+
+def _netcut_count(out):
+    """-> kural sayısı ya da None (okunamadı)."""
+    last = (out or "").strip().splitlines()[-1:]
+    return int(last[0]) if last and last[0].strip().isdigit() else None
+
+
+def _netcut_record(until, secs=0):
+    """Kesintinin bitişini (0: süresiz) ve toplam süresini diske yazar; None kaydı siler."""
     try:
-        code, out, err = run_ps("@(Get-NetFirewallRule -DisplayName ($env:SYSDASH_ARG + '*') -ErrorAction SilentlyContinue).Count",
-                                timeout=30, env_extra={"SYSDASH_ARG": KILL_PREFIX})
-        NETCUT["on"] = code == 0 and out.strip().isdigit() and int(out.strip()) > 0
-    except Exception:
-        pass
-    if not NETCUT["on"]:
-        NETCUT["until"] = 0
+        if until is None:
+            if os.path.exists(NETCUT_FILE):
+                os.remove(NETCUT_FILE)
+        else:
+            write_json_atomic(NETCUT_FILE, {"until": until, "secs": secs})
+        return True
+    except OSError:
+        traceback.print_exc()
+        return False
+
+
+def _netcut_load():
+    """Diskteki kesinti kaydını yükler. -> kayıt var mı"""
+    global _netcut_mono
+    try:
+        with open(NETCUT_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        until, secs = float(d["until"]), float(d.get("secs") or 0)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+    if until and secs:
+        until = min(until, time.time() + secs)       # bilgisayarın saati geri alınmışsa kesinti uzamasın
+    _netcut_mono = time.monotonic() + max(0, until - time.time()) if until else None
+    NETCUT.update(on=True, until=until)
+    return True
+
+
+def netcut_status():
+    """Kesme kuralının var olup olmadığını okur. -> okunabildi mi (okunamazsa bilinen durum ve bitiş zamanı korunur)"""
+    with _netcut_lock:
+        try:
+            _, out, _ = run_ps(_NETCUT_COUNT, timeout=30, env_extra={"SYSDASH_ARG": KILL_PREFIX})
+        except Exception:
+            return False
+        n = _netcut_count(out)
+        if n is None:
+            return False
+        NETCUT["on"] = n > 0
+        if not n:
+            NETCUT["until"] = 0
+            _netcut_record(None)
+        elif not NETCUT["until"]:
+            _netcut_load()          # bellek bitişi bilmiyorsa diskteki kayda güven
+        return True
+
+
+def _netcut_expire(now):
+    """Süresi dolan kesintiyi kaldırır; kural gerçekten silinene kadar yeniden dener."""
+    global _netcut_next
+    with _netcut_lock:
+        if not (NETCUT["on"] and NETCUT["until"]):
+            return
+        if now < NETCUT["until"] and not (_netcut_mono is not None and time.monotonic() >= _netcut_mono):
+            return
+        if now < _netcut_next <= now + NETCUT_RETRY:       # üst sınır: saat geri alınırsa deneme beklemesin
+            return
+        _netcut_next = now + NETCUT_RETRY
+        if not ADMIN:
+            MON.add_alert_cool(("netcut", "yetki"), 3600, "high",
+                               "İnternet kesintisinin süresi doldu ama Gözcü yönetici olarak çalışmadığı için internet açılamadı. "
+                               "Gözcü'yü yönetici olarak yeniden başlatın; internet kendiliğinden açılacak.")
+            return
+        ok, e = _netcut_remove()
+        if not ok:
+            MON.add_alert_cool(("netcut", "hata"), 3600, "high",
+                               "İnternet kesintisinin süresi doldu ama güvenlik duvarı kuralı silinemedi"
+                               + (f": {e}" if e else "") + ". Gözcü yeniden deniyor.")
+            return
+        NETCUT.update(on=False, until=0)
+        _netcut_record(None)
+        MON.add_event("action", "info", "İnternet erişimi süre dolduğu için yeniden açıldı")
+    CACHE["fw_rules"].get(True)
 
 
 def _netcut_loop():
-    last, t_full = object(), 0
+    known = _netcut_load()
+    first, last, t_full, fails = True, object(), 0, 0
     while True:
-        stamp = fw_stamp()
-        # kurallar değişmediyse "internet kesik mi" de değişmemiştir (yedek: 30 dakikada bir yine sor)
-        if stamp is None or stamp != last or time.time() - t_full > 1800:
-            netcut_status()
-            last, t_full = stamp, time.time()
+        try:
+            stamp = fw_stamp()
+            # kurallar değişmediyse "internet kesik mi" de değişmemiştir (yedek: 30 dakikada bir yine sor)
+            if stamp is None or stamp != last or time.time() - t_full > 1800:
+                ok = netcut_status()
+                # okunamadıysa giderek seyrekleşerek yeniden dene (30 sn ... 30 dk): her turda PowerShell açılmasın
+                fails = 0 if ok else fails + 1
+                last, t_full = stamp, time.time() - (0 if ok else 1800 - min(1800, 30 * 2 ** min(fails - 1, 6)))
+                if ok:
+                    if first and NETCUT["on"] and not known:
+                        MON.add_alert(("netcut", "kayıtsız"), "warn",
+                                      "İnternet, Gözcü'nün daha önce eklediği kuralla kesik ve ne zaman açılacağı bilinmiyor. "
+                                      "Açmak için üstteki “İNTERNET KESİK — geri aç” düğmesine basın.")
+                    first = False
+            _netcut_expire(time.time())
+        except Exception:
+            stamp = None
+            traceback.print_exc()
         time.sleep(30 if stamp is None else 10)
 
 
 def _netcut_remove():
-    code, out, err = run_ps("Get-NetFirewallRule -DisplayName ($env:SYSDASH_ARG + '*') -ErrorAction SilentlyContinue"
-                            " | Remove-NetFirewallRule", timeout=60, env_extra={"SYSDASH_ARG": KILL_PREFIX})
-    return code == 0, clean_ps_err(err)
+    """Kesme kurallarını siler ve silindiğini yeniden okuyarak doğrular. -> (ok, hata)"""
+    try:
+        _, out, err = run_ps("Get-NetFirewallRule -DisplayName ($env:SYSDASH_ARG + '*') -ErrorAction SilentlyContinue"
+                             " | Remove-NetFirewallRule; " + _NETCUT_COUNT, timeout=60, env_extra={"SYSDASH_ARG": KILL_PREFIX})
+    except Exception as e:      # ör. PowerShell zaman aşımı
+        return False, f"komut tamamlanamadı ({type(e).__name__})"
+    return _netcut_count(out) == 0, clean_ps_err(err)
 
 
 def post_netcut(b):
-    global _netcut_timer
     need_admin()
-    if _netcut_timer:
-        _netcut_timer.cancel()
-        _netcut_timer = None
+    with _netcut_lock:
+        return _netcut_apply(b)
+
+
+def _netcut_apply(b):
+    global _netcut_next, _netcut_mono
     if not b.get("enable"):
         ok, e = _netcut_remove()
         if not ok:
             return {"ok": False, "error": e or "Kural silinemedi"}
         NETCUT.update(on=False, until=0)
+        _netcut_record(None)
         MON.add_event("action", "info", "İnternet erişimi yeniden açıldı")
         return {"ok": True}
     minutes = max(0, min(1440, int(b.get("minutes", 0) or 0)))
     auto_backup("kes")
-    _netcut_remove()
+    was = NETCUT["on"]
+    left = not _netcut_remove()[0] and was          # önceki kesintinin kuralı duruyor olabilir
+    until = time.time() + minutes * 60 if minutes else 0
+    if not _netcut_record(until, minutes * 60) and minutes:      # kuraldan önce: arada çökülürse internet kapalı kalırdı
+        MON.add_event("action", "warn", "İnternet kesintisinin bitişi diske yazılamadı; Gözcü kapanırsa internet kendiliğinden açılmaz")
+    NETCUT.update(on=True, until=until)
+    _netcut_mono, _netcut_next = (time.monotonic() + minutes * 60 if minutes else None), 0.0
     addrs = ",".join(non_private_cidrs())
     for d, lbl in (("Outbound", "giden"), ("Inbound", "gelen")):
-        code, out, err = run_ps(
-            f"New-NetFirewallRule -DisplayName $env:SYSDASH_NAME -Group 'SysDash' -Direction {d} -Action Block "
-            f"-RemoteAddress ($env:SYSDASH_ARG -split ',') -Profile Any | Out-Null",
-            timeout=60, env_extra={"SYSDASH_ARG": addrs, "SYSDASH_NAME": f"{KILL_PREFIX} ({lbl})"})
+        try:
+            code, _, err = run_ps(
+                f"New-NetFirewallRule -DisplayName $env:SYSDASH_NAME -Group 'SysDash' -Direction {d} -Action Block "
+                f"-RemoteAddress ($env:SYSDASH_ARG -split ',') -Profile Any | Out-Null",
+                timeout=60, env_extra={"SYSDASH_ARG": addrs, "SYSDASH_NAME": f"{KILL_PREFIX} ({lbl})"})
+            err = clean_ps_err(err)
+        except Exception as e:      # zaman aşımı: kural eklenmiş de olabilir
+            code, err, left = 1, f"komut tamamlanamadı ({type(e).__name__})", True
         if code != 0:
-            _netcut_remove()
-            return {"ok": False, "error": clean_ps_err(err) or "Kural eklenemedi"}
-    NETCUT.update(on=True, until=time.time() + minutes * 60 if minutes else 0)
+            if _netcut_remove()[0] or not left:
+                NETCUT.update(on=False, until=0)
+                _netcut_record(None)
+            else:                     # yarım kalan kural duruyor olabilir: döngü kaldırmayı sürdürsün
+                NETCUT.update(on=True, until=time.time())
+                _netcut_record(NETCUT["until"])
+            return {"ok": False, "error": err or "Kural eklenemedi"}
+        left = True
     MON.add_event("action", "warn", "İnternet erişimi kesildi" + (f" ({minutes} dk sonra otomatik açılacak)" if minutes else ""))
-    if minutes:
-        def restore():
-            _netcut_remove()
-            NETCUT.update(on=False, until=0)
-            MON.add_event("action", "info", "İnternet erişimi süre dolduğu için yeniden açıldı")
-        _netcut_timer = threading.Timer(minutes * 60, restore)
-        _netcut_timer.daemon = True
-        _netcut_timer.start()
     CACHE["fw_rules"].get(True)
     return {"ok": True}
 
@@ -4403,6 +4663,15 @@ def _fw_snapshot(rules, profs):
                       for r in rules if not r.get("sysdash")}}
 
 
+def _fw_report(alerts, events):
+    """fw_diff yalnızca değişiklik anında uyarı üretir. Güvenlik duvarının her kapatılışı hemen uyarılır; silinip yeniden
+    eklenen aynı kural 5 dakikada en çok bir kez."""
+    for key, lvl, msg in alerts:
+        MON.add_alert_cool(key, 0 if key[0] == "fwprof" else 300, lvl, msg)
+    for lvl, msg in events:
+        MON.add_event("fwchange", lvl, msg)
+
+
 def fw_watch_loop():
     prev = None
     closed = False
@@ -4429,10 +4698,7 @@ def fw_watch_loop():
                     FWWATCH["skip"] = False
                 elif prev is not None:
                     alerts, events = fw_diff(prev, rules, profs, closed)
-                    for key, lvl, msg in alerts:
-                        MON.add_alert(key, lvl, msg)
-                    for lvl, msg in events:
-                        MON.add_event("fwchange", lvl, msg)
+                    _fw_report(alerts, events)
                 closed = False
                 prev = snap
                 try:
@@ -5912,7 +6178,7 @@ def _upnp_check():
             for m in fresh[:5]:
                 who = next((d.get("label") or d.get("name") or OUI.vendor(d["mac"]) for d in list(LANINV.devices.values())
                             if d.get("ip") == m["client"]), "")
-                MON.add_alert(("upnp", lanwatch.mapping_key(m)), "warn",
+                MON.add_alert_cool(("upnp", lanwatch.mapping_key(m)), 12 * 3600, "warn",      # oyun / torrent portu sık açıp kapatır
                               f'Yönlendiricide internete yeni bir port açıldı (UPnP): {m["proto"]} {m["ext"]} → {m["client"]}:{m["port"]}'
                               + (f" ({who})" if who else "") + (f' “{m["desc"]}”' if m["desc"] else "")
                               + ". Bu cihaz artık internetten doğrudan erişilebilir; siz açmadıysanız yönlendiricide UPnP'yi kapatmayı düşünün.",
@@ -6394,6 +6660,7 @@ def main():
     if GEO is not None:
         GEO.start()
     _sup_load()
+    _sup_notice_old()
     _svc_log_load()
     _fwchg_load()
     _tp_load()

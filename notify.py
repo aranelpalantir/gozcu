@@ -28,6 +28,11 @@ import remote
 API = "https://api.telegram.org/bot{token}/{method}"
 ENTROPY = b"SysDash-telegram-v1"
 RATE_MAX, RATE_WINDOW = 10, 600      # 10 dakikada en fazla 10 mesaj
+HIGH_EXTRA = 10                      # yüksek öncelikliler için ek pay: sıradan uyarılar bunu tüketemez
+HOLD_MAX = 60                        # gönderilemeyen / sınıra takılan uyarılardan bekletilen en çok sayı
+HOLD_SECS = 6 * 3600                 # bundan eski sıradan uyarılar toplu mesajda yalnızca sayı olarak geçer
+DIGEST_LINES = 15
+BACKOFF, BACKOFF_MAX = 15, 120       # bağlantı yokken yeniden deneme aralığı (sn)
 LEVELS = {"high": ("high",), "warn": ("high", "warn")}
 ICON = {"high": "🔴", "warn": "🟠", "info": "🔵"}
 
@@ -56,6 +61,10 @@ def _dpapi(data, protect):
         ctypes.windll.kernel32.LocalFree(out.pbData)
 
 
+class TelegramRejected(RuntimeError):
+    """Telegram isteği kalıcı olarak reddetti (geçersiz token, engellenmiş bot...): yeniden denemek işe yaramaz."""
+
+
 class Notifier(threading.Thread):
     def __init__(self, path, host):
         super().__init__(daemon=True)
@@ -71,8 +80,10 @@ class Notifier(threading.Thread):
         self.pair_code = self._new_code()      # sohbet kimliği otomatik bulunurken bota yazılması gereken kod
         self.remote_err = ""
         self.q = queue.Queue(maxsize=200)
-        self.sent_times = deque()
-        self.suppressed = 0
+        self.sent_times = deque()              # (zaman, yüksek mi)
+        self.held = []                         # bağlantı ya da sınır yüzünden bekleyen uyarılar (eskiden yeniye)
+        self.lost = 0                          # bekleme listesi dolunca atılanlar
+        self.fails, self.next_try = 0, 0.0
         self.last_ok, self.last_err, self.sent = 0.0, "", 0
         self.lock = threading.Lock()
         self.load()
@@ -125,7 +136,7 @@ class Notifier(threading.Thread):
                 "pair_code": self.pair_code,
                 "enabled": self.enabled, "min": self.min, "bot": self.bot, "last_ok": self.last_ok,
                 "last_err": self.last_err, "sent": self.sent, "remote": self.remote, "remote_err": self.remote_err,
-                "remote_left": self.limiter.left()}
+                "remote_left": self.limiter.left(), "waiting": len(self.held)}
 
     # ---- Telegram API
     def _call(self, token, method, params=None, timeout=15):
@@ -137,10 +148,11 @@ class Notifier(threading.Thread):
                 return json.loads(r.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             try:
-                body = json.loads(e.read().decode("utf-8"))
-                raise RuntimeError(body.get("description") or f"HTTP {e.code}")
-            except ValueError:
-                raise RuntimeError(f"HTTP {e.code}")
+                why = json.loads(e.read().decode("utf-8")).get("description")
+            except (ValueError, AttributeError, OSError):
+                why = ""
+            kind = TelegramRejected if 400 <= e.code < 500 and e.code not in (408, 429) else RuntimeError
+            raise kind(why or f"HTTP {e.code}")
         except urllib.error.URLError as e:
             raise RuntimeError(f"Bağlantı kurulamadı: {e.reason}")
 
@@ -217,37 +229,91 @@ class Notifier(threading.Thread):
         except queue.Full:
             pass
 
+    def _room(self, high, now):
+        """Hız sınırında yer var mı? Sıradan uyarılar yüksek önceliklilerin ek payını kullanamaz."""
+        while self.sent_times and now - self.sent_times[0][0] > RATE_WINDOW:
+            self.sent_times.popleft()
+        n = len(self.sent_times)
+        return n < RATE_MAX + HIGH_EXTRA and (high or sum(1 for _, h in self.sent_times if not h) < RATE_MAX)
+
+    def _try(self, text, markup, high, now):
+        """-> "ok", "red" (kalıcı ret: bekletme) ya da "bekle" (bağlantı yok / geçici hata)."""
+        try:
+            self._send(text, markup)
+        except TelegramRejected as e:
+            self.last_err = str(e)
+            return "red"
+        except Exception as e:
+            self.last_err = str(e)
+            self.fails += 1
+            self.next_try = now + min(BACKOFF_MAX, BACKOFF * 2 ** min(self.fails - 1, 5))
+            return "bekle"
+        self.sent_times.append((now, high))
+        self.sent += 1
+        self.fails, self.next_try = 0, 0.0
+        self.last_ok, self.last_err = now, ""
+        return "ok"
+
+    def _hold(self, ev):
+        if len(self.held) >= HOLD_MAX:         # önce en eski sıradan uyarı, hiç yoksa en eski yüksek öncelikli atılır
+            self.held.pop(next((i for i, e in enumerate(self.held) if e.get("level") != "high"), 0))
+            self.lost += 1
+        self.held.append(ev)
+
+    def handle(self, ev, now):
+        """Yeni uyarı: yer varsa hemen gider, yoksa (sınır dolu / bağlantı yok) bekletilir, atılmaz."""
+        high = ev.get("level") == "high"
+        if self._room(high, now) and (high or not self.held):
+            text = (f"{ICON.get(ev.get('level'), '')} Gözcü · {self.host}\n{ev.get('msg', '')}\n"
+                    f"{time.strftime('%H:%M:%S', time.localtime(ev.get('t', now)))}")
+            if self._try(text, self._markup(ev), high, now) != "bekle":
+                return
+        self._hold(ev)
+
+    def _digest(self, now):
+        """-> (bekleyenlerin toplu mesajı, mesajda yer alanlar). Eski uyarı üzerinden eylem yapılmasın diye düğme konmaz.
+        Yüksek öncelikliler ne kadar eski olursa olsun iletisiyle yazılır; sığmayanlar sonraki mesaja kalır."""
+        fresh = [e for e in self.held if e.get("level") == "high" or now - e.get("t", now) <= HOLD_SECS]
+        show = sorted(fresh, key=lambda e: (e.get("level") != "high", -e.get("t", now)))[:DIGEST_LINES]
+        show.sort(key=lambda e: e.get("t", now))
+        later = sum(1 for e in self.held if e.get("level") == "high") - sum(1 for e in show if e.get("level") == "high")
+        rest = len(self.held) - len(show) - later + self.lost
+        lines = [f"📨 Gözcü · {self.host}", f"Zamanında gönderilemeyen {len(self.held) + self.lost} uyarı:"]
+        for e in show:
+            lines.append(f"{ICON.get(e.get('level'), '')} {time.strftime('%d.%m %H:%M', time.localtime(e.get('t', now)))} "
+                         f"{str(e.get('msg', ''))[:190]}")
+        if later:
+            lines.append(f"({later} yüksek öncelikli uyarı sonraki mesajda)")
+        if rest:
+            lines.append(f"(+{rest} uyarı daha; ayrıntı için Gözcü paneline bakın)")
+        return "\n".join(lines), show
+
+    def flush(self, now):
+        """Bekleyenleri, bağlantı ve sınır izin verdiğinde tek mesajda gönderir."""
+        high = any(e.get("level") == "high" for e in self.held)
+        if not self.held or now < self.next_try or not self._room(high, now):
+            return
+        text, show = self._digest(now)
+        res = self._try(text, None, high, now)
+        if res != "bekle":
+            sent = {id(e) for e in show}
+            self.held = [e for e in self.held if e.get("level") == "high" and id(e) not in sent] if res == "ok" else []
+            self.lost = 0
+
     def run(self):
         while True:
-            ev = self.q.get()
+            try:
+                ev = self.q.get(timeout=5 if self.held else None)
+            except queue.Empty:
+                ev = None
             try:
                 if not self.enabled:
+                    self.held, self.lost = [], 0
                     continue
-                now = time.time()
-                while self.sent_times and now - self.sent_times[0] > RATE_WINDOW:
-                    self.sent_times.popleft()
-                if len(self.sent_times) >= RATE_MAX:
-                    self.suppressed += 1
-                    continue
-                head = f"{ICON.get(ev.get('level'), '')} Gözcü · {self.host}"
-                note = f"\n(Son {RATE_WINDOW // 60} dk içinde {self.suppressed} uyarı daha bastırıldı; ayrıntı için Gözcü paneline bakın)" if self.suppressed else ""
-                text = f"{head}\n{ev.get('msg', '')}\n{time.strftime('%H:%M:%S', time.localtime(ev.get('t', now)))}{note}"
-                try:
-                    self._send(text, self._markup(ev))
-                    self.sent_times.append(time.time())
-                    self.sent += 1
-                    self.suppressed = 0
-                    self.last_ok, self.last_err = time.time(), ""
-                except Exception as e:
-                    self.last_err = str(e)
-                    if not ev.get("_retry"):
-                        ev["_retry"] = True
-                        time.sleep(5)
-                        try:
-                            self.q.put_nowait(ev)
-                        except queue.Full:
-                            pass
-                time.sleep(1.2)
+                if ev is not None:
+                    self.handle(ev, time.time())
+                    time.sleep(1.2)
+                self.flush(time.time())
             except Exception:
                 traceback.print_exc()
 

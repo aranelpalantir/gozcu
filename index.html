@@ -583,6 +583,8 @@ kbd{font:11px var(--mono);background:var(--panel2);border:1px solid var(--border
 let TOKEN = "__SYSDASH_TOKEN__";
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
+// Aramada büyük/küçük harf ve İ/I/ı/i farkı gözetilmez ("imzasız" yazınca "İmzasız" da bulunur)
+const norm = s => String(s ?? "").replace(/[İIı]/g,"i").toLowerCase();
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let _relock=false;
 function relock(){ if(_relock) return; _relock=true; location.reload(); }
@@ -659,7 +661,7 @@ $("#autostart").onclick = async()=>{
   const ok = await uiConfirm(on ? "Windows'ta oturum açtığınızda Gözcü arka planda, yönetici yetkisiyle otomatik başlasın mı?\n\nZamanlanmış görev oluşturulur (görev adı: Gozcu); her açılışta UAC sorulmaz. Pencere açılmaz, panele tarayıcıdan http://127.0.0.1:8799 adresiyle girersiniz. Panel açıkken tamamen kapatmak için sol alttaki “Gözcü'yü kapat” düğmesini kullanın."
       : "Açılışta otomatik başlatma kapatılsın mı? Zamanlanmış görev silinir.", {danger:false,title:on?"Açılışta başlat":"Otomatik başlatmayı kapat",ok:on?"Aç":"Kapat"});
   if(!ok) return; const r=await post("/api/autostart",{enable:on}); r.ok?(toast(on?"Açılışta başlatma açıldı":"Açılışta başlatma kapatıldı"),loadAutostart()):toast(r.error,1); };
-$("#quitbtn").onclick = async()=>{ if(!await uiConfirm("Gözcü tamamen kapatılsın mı? İzleme, uyarılar ve Telegram bildirimleri durur.",{title:"Gözcü'yü kapat",ok:"Kapat",danger:true})) return;
+$("#quitbtn").onclick = async()=>{ if(!await uiConfirm("Gözcü tamamen kapatılsın mı? İzleme, uyarılar ve Telegram bildirimleri durur."+(OV&&OV.netcut&&OV.netcut_until?"\n\nİnternet şu an süreli olarak kesik. Gözcü kapalıyken süre dolarsa internet, Gözcü yeniden (yönetici olarak) açılana kadar kapalı kalır.":""),{title:"Gözcü'yü kapat",ok:"Kapat",danger:true})) return;
   await post("/api/quit",{}); $("#clock").innerHTML='<span class="bad">Gözcü kapatıldı</span>'; toast("Gözcü kapatıldı"); };
 loadAutostart();
 /* ---------- ayarlar, sürüm, IP veritabanı ---------- */
@@ -1026,9 +1028,9 @@ function renderThermal(th){
 /* ================= İŞLEMLER ================= */
 let PROCS=[];
 function renderProcs(){
-  const q=$("#procq").value.toLowerCase(), net=$("#procnet").checked, sus=$("#procsus").checked, me=$("#procuser").checked;
+  const q=norm($("#procq").value), net=$("#procnet").checked, sus=$("#procsus").checked, me=$("#procuser").checked;
   const user=(OV&&OV.user||"").toLowerCase();
-  const rows = PROCS.filter(p=>(!q||(p.name+" "+p.pid+" "+p.exe+" "+p.user).toLowerCase().includes(q))
+  const rows = PROCS.filter(p=>(!q||norm(p.name+" "+p.pid+" "+p.exe+" "+p.user).includes(q))
     && (!net||p.conns||p.listen.length) && (!sus||p.flags.length||p.risk>=25||["NotSigned","HashMismatch","NotTrusted"].includes(p.sig)) && (!me||p.user.toLowerCase()===user));
   const tree = $("#proctreechk").checked;
   if(tree) procTree(PROCS);
@@ -1167,8 +1169,8 @@ function toggleTrust(i){ const c=CONNS[i]; if(!c) return; const k=tkey(c);
   renderConns(); }
 window.toggleTrust=toggleTrust;
 function renderConns(){
-  const q=$("#connq").value.toLowerCase(), dir=$("#conndir").value, st=$("#connst").value, cls=$("#conncls").value, nolo=$("#connnolo").checked, fl=$("#connflag").checked;
-  const rows = CONNS.filter(c=>(!q||(c.name+" "+c.pid+" "+c.lip+" "+c.lport+" "+c.rip+" "+c.rport+" "+(c.host||"")+" "+(c.cc||"")+" "+ccName(c.cc)+" "+(c.org||"")).toLowerCase().includes(q))
+  const q=norm($("#connq").value), dir=$("#conndir").value, st=$("#connst").value, cls=$("#conncls").value, nolo=$("#connnolo").checked, fl=$("#connflag").checked;
+  const rows = CONNS.filter(c=>(!q||norm(c.name+" "+c.pid+" "+c.lip+" "+c.lport+" "+c.rip+" "+c.rport+" "+(c.host||"")+" "+(c.cc||"")+" "+ccName(c.cc)+" "+(c.org||"")).includes(q))
     && (!dir||c.dir===dir) && (!st||c.status===st) && (!cls||c.rclass===cls)
     && (!nolo||!(c.rclass==="loopback"||(c.dir==="listen"&&/^(127\.|::1)/.test(c.lip)))) && (!fl||nFlags(c)));
   const n = table($("#conntable"),"conns",[
@@ -1247,11 +1249,11 @@ function reachTag(p){
   if(p.reach==="blocked") return '<span class="tag ok" title="Program dinliyor ama güvenlik duvarı gelen bağlantıyı reddediyor">Kapalı · güvenlik duvarı engelliyor</span>';
   return '<span class="tag">Yalnız bu bilgisayar</span>'; }
 function renderPorts(){
-  const q=$("#portq").value.toLowerCase(), reach=$("#portreach").value, bind=$("#portbind").value, tcp=$("#porttcp").checked;
+  const q=norm($("#portq").value), reach=$("#portreach").value, bind=$("#portbind").value, tcp=$("#porttcp").checked;
   const inReach=p=> reach==="" ? true : reach==="open_limited" ? (p.reach==="open"||p.reach==="lan"||p.reach==="limited") : p.reach===reach;
   const inBind=p=> bind==="" ? true : bind==="both" ? p.scope==="any" : bind==="in" ? p.scope==="loopback" : (p.scope!=="any"&&p.scope!=="loopback");
   const G=groupPorts(PORTS);
-  const rows = G.filter(p=>(!q||(p.lport+" "+p.svc_name+" "+p.name+" "+p.why+" "+p.lips.join(" ")).toLowerCase().includes(q)) && inReach(p) && inBind(p) && (!tcp||p.proto==="TCP"));
+  const rows = G.filter(p=>(!q||norm(p.lport+" "+p.svc_name+" "+p.name+" "+p.why+" "+p.lips.join(" ")).includes(q)) && inReach(p) && inBind(p) && (!tcp||p.proto==="TCP"));
   const RV={high:3,medium:2,low:1,none:0};
   const n = table($("#porttable"),"ports",[
     {k:"risk",l:"Risk",s:p=>RV[p.risk],f:p=>RISK[p.risk]},
@@ -1304,7 +1306,7 @@ $("#portkpis").addEventListener("click",e=>{ const c=e.target.closest("[data-rea
 /* ================= CANLI AKIŞ ================= */
 const EVK = {alert:["Uyarı","bad"],listen:["Port açıldı","warn"],unlisten:["Port kapandı",""],conn_out:["Giden bağ.","info"],conn_in:["Gelen bağ.","vio"],proc_start:["İşlem başladı","ok"],proc_end:["İşlem bitti",""],action:["Kullanıcı eylemi","info"],fwchange:["Güvenlik duvarı","warn"],persist:["Kalıcılık","warn"],hosts:["hosts dosyası","warn"],usb:["USB","info"],logon:["Oturum açma","warn"]};
 const EVON = new Set(Object.keys(EVK));
-let EVENTS=[], EVLAST=0, EVCUT=0;
+let EVENTS=[], EVLAST=0, EVCUT=0, EVRUN="";
 $("#evchips").innerHTML = Object.entries(EVK).map(([k,[l]])=>`<span class="chip${EVON.has(k)?" on":""}" data-k="${k}" tabindex="0" role="button">${l} <span class="dim" id="evn-${k}"></span></span>`).join("");
 $("#evchips").addEventListener("click",e=>{const c=e.target.closest(".chip"); if(!c) return; const k=c.dataset.k; EVON.has(k)?EVON.delete(k):EVON.add(k); c.classList.toggle("on"); renderFeed();});
 $("#evq").addEventListener("input",renderFeed);
@@ -1331,22 +1333,24 @@ function notifyNew(evs){
   if(NOTIFY){ al.forEach(e=>{ try{ new Notification(e.level==="high"?"Gözcü — YÜKSEK ÖNCELİKLİ UYARI":"Gözcü uyarısı",{body:e.msg,tag:"sysdash-"+e.id,requireInteraction:e.level==="high"}); }catch(x){} }); if(hi) beep(); }
 }
 async function pollEvents(){
-  const r = await api("/api/events?since="+EVLAST);
+  let r = await api("/api/events?since="+EVLAST);
+  if(EVRUN && r.run!==EVRUN){ EVENTS=[]; EVLAST=0; EVCUT=0; r = await api("/api/events?since=0"); }   // Gözcü yeniden başladı: sayaç sıfırlandı
+  EVRUN=r.run;
   if(r.events.length){ if(EVINIT) notifyNew(r.events); EVENTS.push(...r.events); if(EVENTS.length>4000) EVENTS=EVENTS.slice(-4000); EVLAST=r.last; }
   EVINIT=true;
   for(const k in EVK){ const el=$("#evn-"+k); if(el) el.textContent=r.stats[k]||""; }
 }
 function renderFeed(){
-  const q=$("#evq").value.toLowerCase();
-  const rows = EVENTS.filter(e=>e.id>EVCUT && EVON.has(e.kind) && (!q||e.msg.toLowerCase().includes(q))).slice(-800).reverse();
+  const q=norm($("#evq").value);
+  const rows = EVENTS.filter(e=>e.id>EVCUT && EVON.has(e.kind) && (!q||norm(e.msg).includes(q))).slice(-800).reverse();
   $("#evcount").textContent = rows.length+" olay";
   const f=$("#feed");
-  f.innerHTML = rows.length ? rows.map(e=>{const [l,c]=EVK[e.kind]||[e.kind,""]; return `<div class="ev ${e.level}" ${e.pid?`data-pid="${e.pid}" data-t="${e.t}" style="cursor:pointer"`:""}><span class="dim">${tm(e.t)}</span><span class="k"><span class="tag ${e.level==="high"?"bad":c}">${l}</span></span><span>${esc(e.msg)}${e.kind==="alert"&&e.cat&&e.name?` <button class="sm" data-sup="${esc(e.cat)}" data-n="${esc(e.name)}" data-p="${esc(e.parent||"")}" data-m="${esc(e.msg.slice(0,160))}" title="${e.parent?`Yalnızca üst işlemi ${esc(e.parent)} olan ${esc(e.name)} uyarılarını sustur`:"Bu işlemin bu türdeki uyarılarını sustur"}">Sustur</button>`:""}</span></div>`;}).join("")
+  f.innerHTML = rows.length ? rows.map(e=>{const [l,c]=EVK[e.kind]||[e.kind,""]; return `<div class="ev ${e.level}" ${e.pid?`data-pid="${e.pid}" data-t="${e.t}" style="cursor:pointer"`:""}><span class="dim">${tm(e.t)}</span><span class="k"><span class="tag ${e.level==="high"?"bad":c}">${l}</span></span><span>${esc(e.msg)}${e.kind==="alert"&&e.cat&&e.name?` <button class="sm" data-sup ${supData(e)} title="${e.item?"Yalnızca bu uyarının konusunu sustur":e.parent?`Yalnızca üst işlemi ${esc(e.parent)} olan ${esc(e.name)} uyarılarını sustur`:"Bu işlemin bu türdeki uyarılarını sustur"}">Sustur</button>`:""}</span></div>`;}).join("")
     : '<div class="empty">Henüz olay yok. Panel açık kaldıkça başlayan programlar, yeni bağlantılar ve açılan portlar burada akacak.</div>';
 }
-$("#feed").addEventListener("click",e=>{ const sb=e.target.closest("[data-sup]"); if(sb){ suppressAlert(sb.dataset.sup,sb.dataset.n,sb.dataset.m,sb.dataset.p); return; } if(e.target.closest("button")) return; const r=e.target.closest("[data-pid]"); if(r) openProc(+r.dataset.pid, r.dataset.t?+r.dataset.t:undefined);});
+$("#feed").addEventListener("click",e=>{ const sb=e.target.closest("[data-sup]"); if(sb){ suppressAlert(sb.dataset); return; } if(e.target.closest("button")) return; const r=e.target.closest("[data-pid]"); if(r) openProc(+r.dataset.pid, r.dataset.t?+r.dataset.t:undefined);});
 
-let FWLOG=[], FWLAST=0; const FWON=new Set(["ALLOW","DROP"]);
+let FWLOG=[], FWLAST=0, FWRUN=""; const FWON=new Set(["ALLOW","DROP"]);
 $("#fwchips").innerHTML = `<span class="chip on" data-k="ALLOW">İzin verilen</span><span class="chip on" data-k="DROP">Engellenen</span><span class="chip on" data-k="SEND">Giden</span><span class="chip on" data-k="RECEIVE">Gelen</span><span class="chip on" data-k="HIDEMC" title="Hedefi multicast (224-239.x.x.x, ff..) veya broadcast (…255) olan paketleri gizle: SSDP, mDNS, NetBIOS duyuruları vb.">Multicast/yayını gizle</span><span class="chip on" data-k="HIDELAN" title="Kaynağı yerel ağdan (192.168.x, 10.x, 172.16-31.x, 169.254.x) olan ve hedef portu NetBIOS (137/138), SSDP (1900), mDNS (5353), LLMNR (5355) veya WS-Discovery (3702) olan engellenmiş paketleri gizle">Yerel ağ gürültüsünü gizle</span>`;
 FWON.add("SEND"); FWON.add("RECEIVE"); FWON.add("HIDEMC"); FWON.add("HIDELAN");
 const LAN_NOISE_PORTS = new Set(["137","138","1900","5353","5355","3702"]);
@@ -1359,14 +1363,16 @@ const isMulticast = r => { const d=(r.dst||"").toLowerCase();
 $("#fwchips").addEventListener("click",e=>{const c=e.target.closest(".chip"); if(!c) return; const k=c.dataset.k; FWON.has(k)?FWON.delete(k):FWON.add(k); c.classList.toggle("on"); renderFwLog();});
 $("#fwq").addEventListener("input",renderFwLog);
 async function pollFwLog(){
-  const r = await api("/api/fwlog?since="+FWLAST);
+  let r = await api("/api/fwlog?since="+FWLAST);
+  if(FWRUN && r.run!==FWRUN){ FWLOG=[]; FWLAST=0; r = await api("/api/fwlog?since=0"); }
+  FWRUN=r.run;
   if(r.rows.length){ FWLOG.push(...r.rows); if(FWLOG.length>5000) FWLOG=FWLOG.slice(-5000); FWLAST=r.last; }
   const ok = r.status==="ok";
   $("#fwlogbanner").innerHTML = ok ? "" : `<div class="banner">⚠ Güvenlik duvarı logu okunamıyor: ${esc(r.status)}. ${/klasör/.test(r.status||"")?(ADMIN?'Gözcü klasörü kendisi onarmayı dener; düzelmezse Güvenlik Duvarı sekmesinde loglamayı kapatıp yeniden açın.':'Onarım için paneli yönetici olarak başlatın.'):(ADMIN?'Güvenlik Duvarı sekmesinden loglamayı açın.':'Paneli yönetici olarak başlatın ve loglamayı açın.')}</div>`;
 }
 function renderFwLog(){
-  const q=$("#fwq").value.toLowerCase();
-  const rows = FWLOG.filter(r=>FWON.has(r.action) && (!r.path||FWON.has(r.path)) && !(FWON.has("HIDEMC")&&isMulticast(r)) && !(FWON.has("HIDELAN")&&isLanNoise(r)) && (!q||[r.src,r.dst,r.sport,r.dport,r.name,r.proto].join(" ").toLowerCase().includes(q)));
+  const q=norm($("#fwq").value);
+  const rows = FWLOG.filter(r=>FWON.has(r.action) && (!r.path||FWON.has(r.path)) && !(FWON.has("HIDEMC")&&isMulticast(r)) && !(FWON.has("HIDELAN")&&isLanNoise(r)) && (!q||norm([r.src,r.dst,r.sport,r.dport,r.name,r.proto].join(" ")).includes(q)));
   const n = table($("#fwlogtable"),"fwlog",[
     {k:"id",l:"Zaman",s:r=>r.id,f:r=>`<span class="muted">${esc(r.date)} ${esc(r.time)}</span>`},
     {k:"action",l:"Eylem",f:r=>r.action==="DROP"?'<span class="tag bad">Engellendi</span>':'<span class="tag ok">İzin</span>'},
@@ -1408,9 +1414,9 @@ $("#etwq").addEventListener("input",renderEtw); $("#etwlo").addEventListener("in
 function renderEtw(){
   if(!ETW) return;
   $("#etwblockedcc").innerHTML = (ETW.blocked_cc||[]).length ? `<div class="banner" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">Engelli ülkeler: ${ETW.blocked_cc.map(c=>`<span class="tag bad">${esc(c)} ${esc(ccName(c))} <a href="javascript:void(0)" onclick="unblockCc(${esc(JSON.stringify(c))})" title="Engeli kaldır">✕</a></span>`).join(" ")}</div>` : "";
-  const q=$("#etwq").value.toLowerCase(), lo=$("#etwlo").checked;
-  const ok = x => (lo||x.rclass!=="loopback") && (!q||[x.name,x.pid,x.rip,x.rport,x.lport,x.host,x.proto,x.cc,ccName(x.cc),x.org].join(" ").toLowerCase().includes(q));
-  const ps = (ETW.procs||[]).filter(p=>(!q||(p.name+" "+p.pid).toLowerCase().includes(q)));
+  const q=norm($("#etwq").value), lo=$("#etwlo").checked;
+  const ok = x => (lo||x.rclass!=="loopback") && (!q||norm([x.name,x.pid,x.rip,x.rport,x.lport,x.host,x.proto,x.cc,ccName(x.cc),x.org].join(" ")).includes(q));
+  const ps = (ETW.procs||[]).filter(p=>(!q||norm(p.name+" "+p.pid).includes(q)));
   table($("#etwprocs"),"etwprocs",[
     {k:"name",l:"İşlem",f:p=>`${esc(p.name)} <span class="dim">${p.pid}</span>`},
     {k:"txr",l:"↗ Giden/sn",num:1,s:p=>p.txr,f:p=>rate(p.txr)},
@@ -1457,8 +1463,8 @@ $("#dnsq").addEventListener("input",renderDns); $("#dnsfail").addEventListener("
 const DNSERR = {9003:"Yok (NXDOMAIN)",9501:"Kayıt yok",9002:"Sunucu hatası",1460:"Zaman aşımı",9702:"Kayıt yok",
   87:"Geçersiz istek (iç)",4312:"Bulunamadı",10051:"Ağ erişilemez",10060:"Zaman aşımı",11001:"Ana makine yok"};
 function renderDns(){
-  const q=$("#dnsq").value.toLowerCase(), fail=$("#dnsfail").checked, qo=$("#dnsqonly").checked, hs=$("#dnsself").checked;
-  const rows=DNSROWS.filter(r=>(qo||r.kind==="yanıt") && !(hs&&r.self) && (!fail||(r.status!=null&&r.status!==0&&r.status!==87)) && (!q||[r.name,r.pname,r.pid,r.results,r.qtype].join(" ").toLowerCase().includes(q)));
+  const q=norm($("#dnsq").value), fail=$("#dnsfail").checked, qo=$("#dnsqonly").checked, hs=$("#dnsself").checked;
+  const rows=DNSROWS.filter(r=>(qo||r.kind==="yanıt") && !(hs&&r.self) && (!fail||(r.status!=null&&r.status!==0&&r.status!==87)) && (!q||norm([r.name,r.pname,r.pid,r.results,r.qtype].join(" ")).includes(q)));
   const n=table($("#dnstable"),"dnstbl",[
     {k:"id",l:"Zaman",s:r=>r.id,f:r=>`<span class="muted">${tm(r.t)}</span>`},
     {k:"pname",l:"İşlem",f:r=>`${esc(r.pname)} <span class="dim">${r.pid}</span>`},
@@ -1480,36 +1486,41 @@ async function loadHist(){
 }
 function renderHist(){
   if(!HIST) return;
-  const q=$("#histq").value.toLowerCase();
+  const q=norm($("#histq").value);
   table($("#histdaystbl"),"histdays",[
     {k:"date",l:"Gün"},{k:"tx",l:"↗ Giden",num:1,f:d=>bytes(d.tx)},{k:"rx",l:"↙ Gelen",num:1,f:d=>bytes(d.rx)},
   ], HIST.days||[], {sort:"date",max:60,empty:"Kayıt yok"});
   const n=table($("#histprocs"),"histprocs",[
     {k:"name",l:"İşlem"},{k:"tx",l:"↗ Giden",num:1,f:p=>bytes(p.tx)},{k:"rx",l:"↙ Gelen",num:1,f:p=>bytes(p.rx)},
     {k:"tot",l:"Toplam",num:1,s:p=>p.tx+p.rx,f:p=>bytes(p.tx+p.rx)},
-  ], (HIST.procs||[]).filter(p=>!q||p.name.toLowerCase().includes(q)), {sort:"tot",max:300,empty:"Kayıt yok"});
+  ], (HIST.procs||[]).filter(p=>!q||norm(p.name).includes(q)), {sort:"tot",max:300,empty:"Kayıt yok"});
   $("#histcount").textContent=`${n} işlem`;
 }
 $("#histdays").addEventListener("change",()=>{ HIST=null; loadHist(); }); $("#histq").addEventListener("input",renderHist);
 
-async function suppressAlert(cat,name,msg,parent){
-  if(!await uiConfirm((parent?`"${name}" için, yalnızca üst işlemi "${parent}" olduğunda, bu türdeki uyarılar`:`"${name}" için bu türdeki uyarılar`)+` bir daha gösterilmeyecek ve Telegram'a gönderilmeyecek.\n\nÖrnek: ${msg}\n\nİstediğiniz zaman "Susturulanlar" düğmesinden geri açabilirsiniz.`,{title:"Uyarıyı sustur",ok:"Sustur",danger:false})) return;
-  const r=await post("/api/suppress/add",{cat,name,parent:parent||"",example:msg}); r.ok?(toast("Uyarı susturuldu"),refreshPage(true)):toast(r.error,1); }
+async function suppressAlert(x){      // x: düğmenin dataset'i — cat, n(ad), p(üst işlem), m(ileti), l(düzey), i(konu)
+  const hi=x.l==="high", what=x.i?"Yalnızca bu uyarının konusu":x.p?`"${x.n}" için, yalnızca üst işlemi "${x.p}" olduğunda, bu türdeki uyarılar`:`"${x.n}" için bu türdeki uyarılar`;
+  const days=await uiAsk({title:"Uyarıyı sustur",ok:"Sustur",
+    text:`${what} gösterilmeyecek ve Telegram'a gönderilmeyecek.`+(hi?"":" Aynı türde YÜKSEK öncelikli bir uyarı olursa yine gelir.")+`\n\nÖrnek: ${x.m}\n\nSusturulan uyarılar Uyarı geçmişi'nde "susturuldu" olarak görünür. "Susturulanlar" düğmesinden geri açabilirsiniz.`,
+    choices:[{label:"1 gün",value:1},{label:"7 gün",value:7},{label:"Süresiz",value:0}],choice:7});
+  if(days===null) return;
+  const r=await post("/api/suppress/add",{cat:x.cat,name:x.n,parent:x.p||"",level:x.l,item:x.i||"",example:x.m,days}); r.ok?(toast("Uyarı susturuldu"),refreshPage(true)):toast(r.error,1); }
+const supData = a => `data-cat="${esc(a.cat)}" data-n="${esc(a.name)}" data-p="${esc(a.parent||"")}" data-l="${esc(a.level)}" data-i="${esc(a.item||"")}" data-m="${esc((a.msg||"").slice(0,160))}"`;
 $("#supbtn").onclick=async()=>{
   const render=async ov=>{ const r=await api("/api/suppress"); const box=ov.querySelector("#suplist"); if(!box) return;
-    box.innerHTML = (r.rules||[]).length ? r.rules.map(x=>`<div class="fwi"><span style="flex:1"><b>${esc(x.name)}</b> <span class="muted">· ${esc(x.cat)}${x.parent?` · üst işlem: ${esc(x.parent)}`:""}</span><br><span class="mono muted" style="font-size:11px">${esc(x.example||"")}</span></span><button class="sm" data-supdel="${esc(x.key||(x.cat+"|"+x.name.toLowerCase()))}">Geri aç</button></div>`).join("") : '<div class="muted">Susturulmuş uyarı yok.</div>'; };
+    box.innerHTML = (r.rules||[]).length ? r.rules.map(x=>`<div class="fwi"><span style="flex:1"><b>${esc(x.name)}</b> <span class="muted">· ${esc(x.cat)}${x.parent?` · üst işlem: ${esc(x.parent)}`:""}${x.item?` · ${esc(x.item)}`:""} · ${x.until?`${dur(x.until-r.now)} kaldı`:"süresiz"}${x.level==="warn"?" · yüksek öncelikliler yine gelir":""}</span><br><span class="mono muted" style="font-size:11px">${esc(x.example||"")}</span></span><button class="sm" data-supdel="${esc(x.key||(x.cat+"|"+x.name.toLowerCase()))}">Geri aç</button></div>`).join("") : '<div class="muted">Susturulmuş uyarı yok.</div>'; };
   await uiAsk({title:"Susturulan uyarılar",text:"Bu işlem ve türdeki uyarılar gösterilmiyor ve Telegram'a gönderilmiyor.",html:'<div id="suplist" style="margin-top:12px;max-height:320px;overflow:auto"></div>',ok:"Kapat",nocancel:true,
     mount:ov=>{ render(ov); ov.addEventListener("click",async e=>{ const b=e.target.closest("[data-supdel]"); if(!b) return; await post("/api/suppress/remove",{key:b.dataset.supdel}); render(ov); }); }});
 };
 let AH=null, AHT=0;
 async function loadAhist(){ const d=$("#ahdays").value;
   if($("#ahgroup").checked){ if(!INCG||INCG.days!==+d||Date.now()-AHT>10000){ await loadIncidents(); AHT=Date.now(); } else renderIncidents(); return; }
-  if(!AH||AH.days!==+d||Date.now()-AHT>10000){ AH=await api("/api/alerthistory?days="+d); AHT=Date.now(); } renderAhist(); }
-function renderAhist(){ if($("#ahgroup").checked){ renderIncidents(); return; } if(!AH) return; const q=$("#ahq").value.toLowerCase();
-  const rows=(AH.rows||[]).filter(r=>!q||((r.msg||"")+" "+(r.name||"")+" "+(r.cat||"")).toLowerCase().includes(q));
+  if(!AH||AH.days!==+d||Date.now()-AHT>10000){ AH=await api("/api/alerthistory?muted=1&days="+d); AHT=Date.now(); } renderAhist(); }
+function renderAhist(){ if($("#ahgroup").checked){ renderIncidents(); return; } if(!AH) return; const q=norm($("#ahq").value);
+  const rows=(AH.rows||[]).filter(r=>!q||norm((r.msg||"")+" "+(r.name||"")+" "+(r.cat||"")+(r.sup?" susturuldu":"")).includes(q));
   const n=table($("#ahtable"),"ahist",[
     {k:"t",l:"Tarih",s:r=>r.t,f:r=>`<span class="muted">${dt(r.t)}</span>`},
-    {k:"level",l:"Seviye",f:r=>`<span class="tag ${r.level==="high"?"bad":"warn"}">${r.level==="high"?"Yüksek":r.level==="warn"?"Orta":"Bilgi"}</span>`},
+    {k:"level",l:"Seviye",f:r=>`<span class="tag ${r.level==="high"?"bad":"warn"}">${r.level==="high"?"Yüksek":r.level==="warn"?"Orta":"Bilgi"}</span>${r.sup?' <span class="tag">susturuldu</span>':""}`},
     {k:"name",l:"İşlem",f:r=>esc(r.name||"")},{k:"msg",l:"Uyarı",f:r=>esc(r.msg||"")},
   ], rows, {sort:"t",max:1500,empty:"Kayıtlı uyarı yok"});
   $("#ahcount").textContent=`${n} uyarı`; }
@@ -1518,8 +1529,8 @@ $("#ahdays").addEventListener("change",()=>{ AH=null; INCG=null; loadAhist(); })
 /* ---------- olay dosyası: uyarıları programa göre grupla ---------- */
 let INCG=null;
 async function loadIncidents(){ INCG=await api("/api/incidents?days="+$("#ahdays").value); renderIncidents(); }
-function renderIncidents(){ if(!INCG) return; const q=$("#ahq").value.toLowerCase();
-  const rows=INCG.groups.filter(g=>!q||(g.name+" "+g.exe+" "+g.cats.map(c=>c.cat).join(" ")).toLowerCase().includes(q));
+function renderIncidents(){ if(!INCG) return; const q=norm($("#ahq").value);
+  const rows=INCG.groups.filter(g=>!q||norm(g.name+" "+g.exe+" "+g.cats.map(c=>c.cat).join(" ")).includes(q));
   const n=table($("#ahtable"),"inc",[
     {k:"name",l:"Program",cls:"cap",f:g=>`<b>${esc(g.name)}</b>`+(g.exe?`<span class="sub mono" title="${esc(g.exe)}">${esc(g.exe)}</span>`:"")},
     {k:"level",l:"Seviye",s:g=>g.high*100000+g.warn,f:g=>`<span class="tag ${g.level==="high"?"bad":g.level==="warn"?"warn":""}">${g.level==="high"?"Yüksek":g.level==="warn"?"Orta":"Bilgi"}</span>`},
@@ -1587,13 +1598,13 @@ async function loadActAlerts(){
   el.innerHTML=`<div class="card" style="margin-bottom:14px"><h3>Aktif uyarılar (${al.length}) <span class="r muted">henüz temizlenmemiş uyarılar</span> <button class="sm" id="actclear" style="margin-left:8px">Hepsini temizle</button></h3>`
     + al.map(a=>`<div class="fwi" style="align-items:flex-start"><span class="tag ${a.level==="high"?"bad":"warn"}">${a.level==="high"?"Yüksek":"Orta"}</span>
       <span style="flex:1;min-width:220px"><span class="dim mono">${dt(a.t)}</span><br>${esc(a.msg)}</span>
-      <span style="white-space:nowrap">${a.pid?`<button class="sm" data-actopen="${a.pid}" data-t="${a.t}">İşlemi aç</button> `:""}${a.cat&&a.name?`<button class="sm" data-actsup="${esc(a.cat)}" data-n="${esc(a.name)}" data-p="${esc(a.parent||"")}" data-m="${esc((a.msg||"").slice(0,160))}">Sustur</button> `:""}<button class="sm" data-actdis="${a.id}">Tamam</button></span></div>`).join("")+`</div>`;
+      <span style="white-space:nowrap">${a.pid?`<button class="sm" data-actopen="${a.pid}" data-t="${a.t}">İşlemi aç</button> `:""}${a.cat&&a.name?`<button class="sm" data-actsup ${supData(a)}>Sustur</button> `:""}<button class="sm" data-actdis="${a.id}">Tamam</button></span></div>`).join("")+`</div>`;
 }
 document.addEventListener("click",async e=>{
   const o=e.target.closest("[data-actopen]"), s=e.target.closest("[data-actsup]"), d=e.target.closest("[data-actdis]"), c=e.target.closest("#actclear");
   if(!(o||s||d||c)) return;
   if(o) openProc(+o.dataset.actopen, +o.dataset.t);
-  else if(s) suppressAlert(s.dataset.actsup,s.dataset.n,s.dataset.m,s.dataset.p);
+  else if(s) suppressAlert(s.dataset);
   else if(d){ await post("/api/alerts/dismiss",{id:+d.dataset.actdis}); ACT_SIG=""; loadActAlerts(); }
   else if(c){ if(!await uiConfirm("Tüm aktif uyarılar temizlensin mi? Uyarı geçmişi sekmesinde kayıtları durur.",{title:"Uyarıları temizle",ok:"Temizle",danger:false})) return; await post("/api/alerts/clear",{}); ACT_SIG=""; loadActAlerts(); }
 });
@@ -1646,8 +1657,8 @@ function renderLan(){ const L=LAN; if(!L) return;
       `</div><span class="tag ${bad?(bad.level==="high"?"bad":"warn"):"ok"}">${bad?"Dikkat":"Normal"}</span></div>`; }).join("");
   const wifi=(L.wifi||[]).map(w=>`<div class="li"><div style="white-space:normal;min-width:0"><b>Wi-Fi</b> ${esc(w.ssid||w.iface)} <span class="muted">${esc(w.auth)} · ${esc(w.cipher)}</span><div class="${w.level==="ok"?"muted":w.level}" style="font-size:12px">${esc(w.why)}</div></div><span class="tag ${w.level}">${w.level==="ok"?"Güvenli":w.level==="bad"?"Güvensiz":"Zayıf"}</span></div>`).join("");
   $("#langw").innerHTML = (gw||wifi) ? `<div class="list">${gw}${wifi}</div>` : '<div class="muted">Ağ geçidi bulunamadı.</div>';
-  const q=$("#lanq").value.toLowerCase(), oo=$("#lanon").checked, uo=$("#lanunk").checked;
-  const rows=L.devices.filter(d=>(!oo||d.online)&&(!uo||!d.known)&&(!q||[d.ip,d.mac,d.vendor,d.label,d.name,d.host,(d.ips||[]).join(" ")].join(" ").toLowerCase().includes(q)));
+  const q=norm($("#lanq").value), oo=$("#lanon").checked, uo=$("#lanunk").checked;
+  const rows=L.devices.filter(d=>(!oo||d.online)&&(!uo||!d.known)&&(!q||norm([d.ip,d.mac,d.vendor,d.label,d.name,d.host,(d.ips||[]).join(" ")].join(" ")).includes(q)));
   const n=table($("#landevs"),"lan",[
     {k:"online",l:"",s:d=>d.online?1:0,f:d=>`<span class="dot ${d.online?"ok":""}" title="${d.online?"çevrimiçi":"şu an görünmüyor"}"></span>`},
     {k:"name",l:"Cihaz",s:d=>devName(d),cls:"wrap",f:d=>`${d.label?`<b>${esc(d.label)}</b>`:esc(devName(d))}${d.gateway?' <span class="tag info">ağ geçidi</span>':""}${d.known?' <span class="tag ok" title="Bildiğim cihaz olarak işaretlendi">✓</span>':""}`+
@@ -1867,9 +1878,9 @@ $("#blkgo").onclick=async()=>{ const kind=$("#blkkind").value, value=$("#blkval"
   const r=await post("/api/block",{kind,value,dir:$("#blkdir").value,proto:"TCP"}); r.ok?(toast("Kural eklendi"),$("#blkval").value="",loadFw(true)):toast(r.error,1); };
 function renderRules(){
   if(!FWDATA) return;
-  const q=$("#ruleq").value.toLowerCase(), d=$("#ruledir").value, a=$("#ruleact").value, en=$("#ruleen").checked, op=$("#ruleopen").checked;
+  const q=norm($("#ruleq").value), d=$("#ruledir").value, a=$("#ruleact").value, en=$("#ruleen").checked, op=$("#ruleopen").checked;
   const all=FWDATA.rules||[];
-  const rows = all.filter(r=>(!q||[r.name,r.app,r.svc,r.lport,r.rport,r.laddr,r.raddr,r.group].join(" ").toLowerCase().includes(q)) && (!d||r.dir===d) && (!a||r.action===a) && (!en||r.enabled)
+  const rows = all.filter(r=>(!q||norm([r.name,r.app,r.svc,r.lport,r.rport,r.laddr,r.raddr,r.group].join(" ")).includes(q)) && (!d||r.dir===d) && (!a||r.action===a) && (!en||r.enabled)
     && (!op||(r.dir==="in"&&r.action==="allow"&&r.raddr==="*"&&r.enabled)));
   const n = table($("#ruletable"),"rules",[
     {k:"enabled",l:"Etkin",f:r=>r.enabled?'<span class="ok">●</span>':'<span class="dim">○</span>'},
@@ -1993,17 +2004,17 @@ function renderStartup(){
   if(STT==="hd"){ hn.hidden=false;
     hn.innerHTML=`Başlangıç listelerinde görünmeyen ama kendiliğinden kod çalıştırabilen kayıtlar ve Microsoft Defender dışlamaları. Çoğu bilgisayarda bu liste boştur ya da birkaç dışlama içerir; yeni kayıt uyarı üretir.`
       +(data.notes?.length?`<br><span class="warn">${data.notes.map(esc).join(" · ")}</span>`:""); }
-  const all=data.rows, q=$("#stq").value.toLowerCase(), ms=$("#stms").checked, run=$("#strun").checked;
+  const all=data.rows, q=norm($("#stq").value), ms=$("#stms").checked, run=$("#strun").checked;
   let n;
-  if(STT==="st"){ const rows=all.filter(r=>!q||(r.name+r.cmd+r.source).toLowerCase().includes(q));
+  if(STT==="st"){ const rows=all.filter(r=>!q||norm(r.name+r.cmd+r.source).includes(q));
     n=table($("#sttable"),"st",[{k:"enabled",l:"Durum",f:r=>r.enabled?'<span class="tag ok">Etkin</span>':'<span class="tag">Devre dışı</span>'},
       {k:"name",l:"Ad",f:r=>`<b>${esc(r.name)}</b>`},{k:"source",l:"Kaynak",f:r=>`<span class="muted">${esc(r.source)}</span>`},{k:"cmd",l:"Komut",f:r=>`<span class="mono muted">${esc(r.cmd)}</span>`,t:r=>r.cmd},
       {k:"_a",l:"",f:r=>{ if(!/^(HKCU Run|HKLM Run|HKLM Run \(32-bit\)|Başlangıç klasörü)/.test(r.source)) return ""; const i=all.indexOf(r);
         return `<button class="sm" onclick="toggleStartup(${i})" title="${r.enabled?"Bir sonraki oturum açışta çalışmaz (çalışan program kapanmaz)":"Oturum açılışında tekrar çalışır"}">${r.enabled?"Devre dışı bırak":"Etkinleştir"}</button>`; }}],rows,{sort:"source",desc:false});
-  } else if(STT==="tk"){ const rows=all.filter(r=>(ms||!r.ms)&&(!q||(r.name+r.path+r.run+r.author).toLowerCase().includes(q)));
+  } else if(STT==="tk"){ const rows=all.filter(r=>(ms||!r.ms)&&(!q||norm(r.name+r.path+r.run+r.author).includes(q)));
     n=table($("#sttable"),"tk",[{k:"state",l:"Durum",f:r=>`<span class="tag ${r.state==="Running"?"ok":""}">${esc(r.state)}</span>`},{k:"name",l:"Görev",f:r=>`<b>${esc(r.name)}</b>`},
       {k:"path",l:"Klasör",f:r=>`<span class="muted">${esc(r.path)}</span>`},{k:"trig",l:"Tetikleyici"},{k:"author",l:"Yazar",f:r=>esc(r.author||"")},{k:"run",l:"Çalıştırılan",f:r=>`<span class="mono muted">${esc(r.run)}</span>`,t:r=>r.run}],rows,{sort:"name",desc:false});
-  } else if(STT==="hd"){ const rows=all.filter(r=>!q||(r.name+r.cmd+r.source).toLowerCase().includes(q));
+  } else if(STT==="hd"){ const rows=all.filter(r=>!q||norm(r.name+r.cmd+r.source).includes(q));
     n=table($("#sttable"),"hd",[
       {k:"high",l:"Risk",s:r=>r.high?1:0,f:r=>r.high?'<span class="tag bad">Yüksek</span>':'<span class="tag warn">İncele</span>',t:r=>r.high?"Yüksek":"İncele"},
       {k:"source",l:"Tür",f:r=>`<span class="muted">${esc(r.source)}</span>`},{k:"name",l:"Ad",f:r=>`<b>${esc(r.name)}</b>`,t:r=>r.name},
@@ -2013,7 +2024,7 @@ function renderStartup(){
       {k:"_a",l:"",f:r=>r.removable&&ADMIN?`<button class="sm" data-defxrm="${esc(r.name)}">Kaldır</button>`:""}],rows,{sort:"high",empty:q?"Aramayla eşleşen kayıt yok":"Kayıt bulunamadı"});
   } else if(STT==="ex"){ const rk=$("#exrisk").checked;
     const SRC={store:["Mağaza","ok"],nostore:["Mağaza dışı","warn"],manual:["Elle yüklenmiş","bad"],program:["Başka program kurdu","warn"],policy:["Kurum ilkesi",""]};
-    const rows=all.filter(r=>(!rk||r.flags.length)&&(!q||(r.name+r.id+r.browser+r.profile).toLowerCase().includes(q)));
+    const rows=all.filter(r=>(!rk||r.flags.length)&&(!q||norm(r.name+r.id+r.browser+r.profile).includes(q)));
     n=table($("#sttable"),"ex",[
       {k:"name",l:"Uzantı",cls:"cap",f:r=>`<b>${esc(r.name)}</b><span class="sub mono" title="${esc(r.id)}">${esc(r.id)}</span>`},
       {k:"browser",l:"Tarayıcı",f:r=>`${esc(r.browser)} <span class="muted">(${esc(r.profile)})</span>`},
@@ -2024,7 +2035,7 @@ function renderStartup(){
       {k:"_a",l:"",f:r=>r.manage?`<button class="sm" data-exman="${esc(r.key)}" title="Tarayıcının uzantı sayfasının adresini kopyalar; Gözcü uzantı kaldırmaz">Tarayıcıda yönet</button>`:""}],
       rows,{sort:"flags"});
   } else if(STT==="pg"){ const nw=$("#pgnew").checked, wk=Date.now()/1000-7*86400;
-    const rows=all.filter(r=>(!nw||r.installed>=wk)&&(!q||(r.name+r.publisher+r.version+r.location).toLowerCase().includes(q)));
+    const rows=all.filter(r=>(!nw||r.installed>=wk)&&(!q||norm(r.name+r.publisher+r.version+r.location).includes(q)));
     n=table($("#sttable"),"pg",[
       {k:"name",l:"Program",cls:"cap",f:r=>`<b>${esc(r.name)}</b>${r.installed>=wk?' <span class="tag info">yeni</span>':""}`+(r.location?`<span class="sub mono" title="${esc(r.location)}">${esc(r.location)}</span>`:"")},
       {k:"version",l:"Sürüm",f:r=>`<span class="mono muted">${esc(r.version)}</span>`},
@@ -2035,7 +2046,7 @@ function renderStartup(){
       {k:"_a",l:"",f:r=>r.can_uninstall?`<button class="sm" data-unins="${esc(r.id)}">Kaldır</button>`:""}],
       rows,{sort:"installed",csv:[{l:"Program",v:r=>r.name},{l:"Sürüm",v:r=>r.version},{l:"Yayımcı",v:r=>r.publisher},{l:"Kurulma",v:r=>r.installed?dt(r.installed):""},{l:"Boyut (bayt)",v:r=>r.size},{l:"Kapsam",v:r=>r.scope},{l:"Konum",v:r=>r.location}]});
   } else { const sm=$("#svstart").value;
-    const rows=all.filter(r=>(ms||!r.ms)&&(!run||r.status==="running")&&(!sm||r.start===sm)&&(!q||(r.name+r.display+r.bin+r.user+r.desc).toLowerCase().includes(q)));
+    const rows=all.filter(r=>(ms||!r.ms)&&(!run||r.status==="running")&&(!sm||r.start===sm)&&(!q||norm(r.name+r.display+r.bin+r.user+r.desc).includes(q)));
     n=table($("#sttable"),"sv",[
       {k:"status",l:"Durum",f:r=>`<span class="tag ${r.status==="running"?"ok":""}">${r.status==="running"?"Çalışıyor":r.status==="stopped"?"Durdu":esc(r.status)}</span>`},
       {k:"display",l:"Servis",cls:"cap",f:r=>`<b>${esc(r.display)}</b> <span class="dim">${esc(r.name)}</span>`+(r.critical?` <span class="tag" title="Windows için kritik: Gözcü bu servisi durdurmaz / devre dışı bırakmaz">Korumalı</span>`:"")
@@ -2347,25 +2358,26 @@ let tickN=0;
 async function tick(){
   tickN++;
   try{
+    // duraklatma yalnızca sayfayı dondurur: uyarılar, bildirimler ve rozetler sürer
+    OV = await api("/api/overview");
+    const wasAdmin = ADMIN;
+    ADMIN = OV.admin;
+    $("#hostname").textContent = OV.host+" · "+OV.user;
+    $("#privdot").className="dot "+(OV.admin?"ok":"warn"); $("#privtxt").textContent=OV.admin?"Yönetici modu":"Standart kullanıcı modu";
+    $("#elevate").style.display=OV.admin?"none":""; paintNetcut();
+    $("#uptime").textContent = "Açılıştan beri "+dur(OV.now-OV.boot);
+    const c=OV.counts;
+    setBadge("feed", c.alerts||"", c.alerts_high?"bad":"warn", `${c.alerts||0} aktif uyarı — Canlı Akış sayfasının en üstünde "Aktif uyarılar" olarak listelenir`);
+    setBadge("ports", c.risky||"", "warn", `${c.risky||0} riskli port — Açık Portlar sayfasının en üstünde "Dikkat gerektirenler" olarak listelenir`);
+    setBadge("procs", c.unsigned||"", "warn");
+    await pollEvents();
     if(!PAUSED){
-      OV = await api("/api/overview");
-      const wasAdmin = ADMIN;
-      ADMIN = OV.admin;
-      $("#hostname").textContent = OV.host+" · "+OV.user;
-      $("#privdot").className="dot "+(OV.admin?"ok":"warn"); $("#privtxt").textContent=OV.admin?"Yönetici modu":"Standart kullanıcı modu";
-      $("#elevate").style.display=OV.admin?"none":""; paintNetcut();
-      $("#uptime").textContent = "Açılıştan beri "+dur(OV.now-OV.boot);
-      const c=OV.counts;
-      setBadge("feed", c.alerts||"", c.alerts_high?"bad":"warn", `${c.alerts||0} aktif uyarı — Canlı Akış sayfasının en üstünde "Aktif uyarılar" olarak listelenir`);
-      setBadge("ports", c.risky||"", "warn", `${c.risky||0} riskli port — Açık Portlar sayfasının en üstünde "Dikkat gerektirenler" olarak listelenir`);
-      setBadge("procs", c.unsigned||"", "warn");
-      await pollEvents();
       if(CUR==="net" && tickN%3===0) await loadNet();
       if(CUR==="disk"){ const running = await pollScan(); }
       if(CUR==="fw" && tickN%10===0) await loadFw();
       if(CUR!=="startup"||wasAdmin!==ADMIN) await refreshPage(false);
     }
-    $("#clock").textContent = new Date().toLocaleTimeString("tr-TR") + (PAUSED?" · duraklatıldı":"");
+    $("#clock").textContent = new Date().toLocaleTimeString("tr-TR") + (PAUSED?" · ekran duraklatıldı (uyarılar sürüyor)":"");
   }catch(e){ $("#clock").innerHTML='<span class="bad">Sunucuya ulaşılamıyor — Gözcü penceresi kapalı olabilir</span>'; }
   setTimeout(tick, 2000);
 }
@@ -2394,11 +2406,11 @@ async function openPal(){ $("#pal").hidden=false; $("#palq").value=""; palSel=0;
   if(!PROCS.length){ try{ PROCS=(await api("/api/processes")).procs; renderPal(); }catch(e){} } }
 function closePal(){ $("#pal").hidden=true; }
 function renderPal(){
-  const q=$("#palq").value.trim().toLowerCase(), items=[];
-  PAGES.forEach(([id,t,s],i)=>items.push({t,s,k:"sayfa · Alt+"+((i+1)%10),run:()=>{ location.hash=id; },hay:(t+" "+s).toLowerCase()}));
-  ACTIONS.forEach(a=>items.push({...a,k:"eylem",hay:a.t.toLowerCase()}));
+  const q=norm($("#palq").value.trim()), items=[];
+  PAGES.forEach(([id,t,s],i)=>items.push({t,s,k:"sayfa · Alt+"+((i+1)%10),run:()=>{ location.hash=id; },hay:norm(t+" "+s)}));
+  ACTIONS.forEach(a=>items.push({...a,k:"eylem",hay:norm(a.t)}));
   let out = q ? items.filter(i=>q.split(/\s+/).every(w=>i.hay.includes(w))) : items;
-  if(q) PROCS.filter(p=>(p.name+" "+p.pid+" "+p.exe).toLowerCase().includes(q)).sort((a,b)=>b.cpu-a.cpu||b.mem-a.mem).slice(0,8)
+  if(q) PROCS.filter(p=>norm(p.name+" "+p.pid+" "+p.exe).includes(q)).sort((a,b)=>b.cpu-a.cpu||b.mem-a.mem).slice(0,8)
     .forEach(p=>out.push({t:`${p.name}  ·  ${p.pid}`,s:p.exe||p.user,k:"işlem",run:()=>openProc(p.pid)}));
   if(q && /^([0-9a-f:.]{3,}|[a-z0-9_-]+(\.[a-z0-9_-]+)+)$/i.test(q) && /[.:]/.test(q)) out.unshift({t:`${q} adresini incele`,s:"kim bağlandı, ülke/kuruluş, engel durumu, kayıt bilgisi, sertifika…",k:"eylem",run:()=>openAddr(q)});
   if(q && /^\d{1,3}(\.\d{1,3}){3}$/.test(q)) out.unshift({t:`${q} adresini engelle`,s:"güvenlik duvarı kuralı ekler",k:"eylem",run:()=>blockIp(q)});

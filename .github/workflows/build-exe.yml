@@ -17,6 +17,21 @@ jobs:
         with:
           python-version: '3.12'
           architecture: x64
+      - name: Etiket ile sürüm numarası aynı mı (yalnızca etiket gönderiminde)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $m = Select-String -Path sysdash.py -Pattern '^VERSION = "([0-9.]+)"' -Encoding utf8
+          if (-not $m) { throw "sysdash.py içinde VERSION bulunamadı" }
+          $v = "v" + $m.Matches[0].Groups[1].Value
+          if ($env:TAG -cne $v) { throw "Etiket ($env:TAG) sysdash.py'deki sürümle ($v) aynı değil" }
+      - name: Testler (geçmezse sürüm derlenmez)
+        run: |
+          python -m pip install --quiet -r requirements.txt -r requirements-dev.txt
+          if ($LASTEXITCODE -ne 0) { throw "Bağımlılıklar kurulamadı" }
+          python -m pytest -q tests
+          if ($LASTEXITCODE -ne 0) { throw "Testler geçmedi" }
       - name: Gozcu.exe derle
         run: ./build.ps1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
